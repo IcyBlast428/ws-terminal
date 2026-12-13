@@ -1,5 +1,5 @@
 import { invalidateDirectory } from './directory.js';
-import { applyDiskContent, renderFile, serializedContent } from './document-content.js';
+import { applyDiskContent, hasFileConflict, renderFile, serializedContent } from './document-content.js';
 import { utilityBody } from './dom.js';
 import { offerDraft, removeDraft } from './drafts.js';
 import { refreshPreview } from './viewer.js';
@@ -130,8 +130,7 @@ export async function saveFile(fileTab: FileTab): Promise<boolean> {
   }
   let content;
   try {
-    if (fileTab.draftBaseVersion || fileTab.externalContent)
-      throw new Error('磁盘版本已变化，请比较并合并后保存或另存为');
+    if (hasFileConflict(fileTab)) throw new Error('磁盘版本已变化，请比较并合并后保存或另存为');
     content = serializedContent(fileTab);
   } catch (error) {
     fileTab.message = fileTab.error = WorkbenchModel.errorText(error);

@@ -1,4 +1,7 @@
-import type { TerminalCommand } from '../shared/terminal.js';
+import { WorkbenchIcons } from './icons.js';
+import { dismissDrawer, narrowScreen, refreshSidebar } from './sidebar.js';
+import { refreshKeys } from './terminal-keys.js';
+export { setExplorerHidden } from './sidebar.js';
 import {
   byId,
   connectButton,
@@ -6,11 +9,9 @@ import {
   createFileButton,
   disconnectButton,
   explorerResizer,
-  fileExplorerEl,
   layoutRoot,
   logoutButton,
   refreshTreeButton,
-  sidebarToggleButton,
   workspaceEl
 } from './dom.js';
 import { updateSelectionControls } from './selection.js';
@@ -24,11 +25,10 @@ import {
   recentFiles,
   tabs
 } from './state.js';
-import { activeTabInGroup, focusedTab, focusedTerminal, groupTabs, terminalTabs } from './tabs.js';
-import { endTerminalSession } from './terminal-api.js';
+import { activeTabInGroup, focusedTab, focusedTerminal, groupTabs, occupiedTerminalCount } from './tabs.js';
 import { fitTerminal, scheduleFitAllVisibleTerminals } from './terminal-display.js';
 import type { FileTab, Group, Tab, TerminalTab } from './types.js';
-import { iconButton, setStatus } from './ui.js';
+import { iconButton, notifyError, setStatus } from './ui.js';
 import { restoreFocus, scheduleWorkspaceSave, toggleFocus } from './workspace.js';
 
 interface LayoutActions {
@@ -36,6 +36,11 @@ interface LayoutActions {
   confirmFileClose(tab: FileTab): Promise<void>;
   createTerminal(group: Group): void;
   renameTerminal(tab: TerminalTab): void;
+  confirmTerminalClose(tab: TerminalTab): void;
+  updateSessionViews(): void;
+  openLayoutMenu(group: Group): void;
+  toggleDock(group: Group): void;
+  updateDockButtons(): void;
 }
 
 let actions: LayoutActions;
@@ -47,8 +52,8 @@ export function configureLayout(callbacks: LayoutActions) {
 function explorerWidthLimits() {
   const available = workspaceEl.clientWidth || window.innerWidth;
   return {
-    min: Math.min(180, Math.max(120, available - 220)),
-    max: Math.max(180, Math.min(640, available - 280))
+    min: 215,
+    max: narrowScreen.matches ? 640 : Math.max(215, Math.min(640, available - 280))
   };
 }
 
@@ -66,15 +71,6 @@ export function setExplorerWidth(value: number, persist = true) {
       // Explorer width persistence is optional.
     }
   }
-  scheduleFitAllVisibleTerminals();
-}
-
-export function setExplorerHidden(hidden: boolean) {
-  workspaceEl.classList.toggle('explorer-hidden', hidden);
-  fileExplorerEl.setAttribute('aria-hidden', String(hidden));
-  sidebarToggleButton.setAttribute('aria-expanded', String(!hidden));
-  sidebarToggleButton.title = hidden ? '显示目录' : '隐藏目录';
-  sidebarToggleButton.setAttribute('aria-label', sidebarToggleButton.title);
   scheduleFitAllVisibleTerminals();
 }
 
@@ -97,12 +93,21 @@ export function updateControls() {
     !authState.authenticated ||
     ![...tabs.values()].some((tab) => tab.type === 'file' && tab.dirty && !tab.saving);
   updateSelectionControls();
-  const terminalLimitReached = terminalTabs().length >= authState.config.maxSessions;
+  const terminalLimitReached = occupiedTerminalCount() >= authState.config.maxSessions;
   for (const group of groups.values()) {
     group.newTerminalButton.disabled = !authState.authenticated || terminalLimitReached;
-    group.placeholder.textContent = authState.authenticated ? '暂无打开的内容' : '未登录';
+
     group.placeholder.hidden = groupTabs(group).length > 0;
   }
+  byId<HTMLButtonElement>('newSession').disabled = !authState.authenticated || terminalLimitReached;
+  byId('locateCwd').hidden = !terminal?.cwd || !authState.authenticated;
+  byId('tabCount').textContent = String(tabs.size);
+  byId('hostDot').classList.toggle('online', authState.authenticated);
+  byId('shellDetails').textContent = terminal?.connected ? terminal.term.cols + ' × ' + terminal.term.rows : '';
+  refreshSidebar();
+  refreshKeys();
+  actions.updateDockButtons();
+  actions.updateSessionViews();
 }
 
 export function createGroup(attach = true) {
@@ -119,7 +124,7 @@ export function createGroup(attach = true) {
   const newTerminalButton = document.createElement('button');
   newTerminalButton.type = 'button';
   newTerminalButton.className = 'new-terminal-button';
-  newTerminalButton.textContent = '+';
+  newTerminalButton.append(WorkbenchIcons('plus'));
   newTerminalButton.title = '新建终端';
   newTerminalButton.setAttribute('aria-label', '新建终端');
   if (groups.size === 0) {
@@ -128,7 +133,11 @@ export function createGroup(attach = true) {
   strip.append(tabsElement, newTerminalButton);
   const maximize = iconButton('maximize', '专注当前分屏', () => toggleFocus(group));
   maximize.classList.add('group-maximize');
-  strip.append(maximize);
+  const dock = iconButton('dock', '在下方显示终端', () => actions.toggleDock(group));
+  dock.classList.add('group-dock');
+  const options = iconButton('more', '标签与分屏', () => actions.openLayoutMenu(group));
+  options.classList.add('group-options');
+  strip.append(dock, maximize, options);
   const content = document.createElement('div');
   content.className = 'group-content';
   const panes = document.createElement('div');
@@ -181,7 +190,7 @@ export function focusGroup(group: Group | null | undefined) {
   if (!tab) {
     setStatus(
       authState.authenticated ? 'pending' : 'offline',
-      authState.authenticated ? '未启动 Terminal' : '需要访问令牌'
+      authState.authenticated ? '等待打开终端或文件' : '需要访问令牌'
     );
   } else if (tab.type === 'terminal') {
     if (tab.connected) {
@@ -204,6 +213,7 @@ export function activateTab(tabId: string) {
     return;
   }
   if (desktop.focusMode && desktop.focusMode.groupId !== group.id) restoreFocus();
+  dismissDrawer();
   group.activeTabId = tabId;
   for (const candidate of groupTabs(group)) {
     const active = candidate.id === tabId;
@@ -214,6 +224,7 @@ export function activateTab(tabId: string) {
   group.placeholder.hidden = true;
   focusGroup(group);
   if (tab.type === 'file') tab.deferred?.reveal();
+  if (!desktop.restoringLayout) tab.tabEl.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   focusTabAfterLayout(tab);
   scheduleWorkspaceSave();
 }
@@ -256,6 +267,10 @@ export function makeTabChrome(tab: Tab) {
   const item = tab.tabEl;
   item.className = 'tab-item';
   item.dataset.tabId = tab.id;
+  item.dataset.kind = tab.type;
+  const glyph = WorkbenchIcons(tab.type === 'terminal' ? 'terminal' : 'text');
+  glyph.classList.add('tab-glyph');
+  glyph.addEventListener('click', () => activateTab(tab.id));
   const select = tab.selectEl;
   select.type = 'button';
   select.className = 'tab-select';
@@ -266,17 +281,31 @@ export function makeTabChrome(tab: Tab) {
   const close = document.createElement('button');
   close.type = 'button';
   close.className = 'tab-close';
-  close.textContent = '×';
+  close.append(WorkbenchIcons('close'));
   close.title = `关闭 ${tab.title}`;
   close.setAttribute('aria-label', `关闭 ${tab.title}`);
   select.addEventListener('click', () => activateTab(tab.id));
   if (tab.type === 'terminal') select.addEventListener('dblclick', () => actions.renameTerminal(tab));
   select.addEventListener('pointerdown', (event) => actions.beginTabDrag(event, tab, item));
+  // Touch owns horizontal tab scrolling. A hold exposes the same moves as the keyboard.
+  let hold: number | undefined;
+  const cancelHold = () => window.clearTimeout(hold);
+  select.addEventListener('pointerdown', (event) => {
+    if (event.pointerType !== 'touch') return;
+    cancelHold();
+    hold = window.setTimeout(() => {
+      const owner = groups.get(tab.groupId);
+      if (!owner || !tabs.has(tab.id)) return;
+      activateTab(tab.id);
+      actions.openLayoutMenu(owner);
+    }, 480);
+  });
+  for (const name of ['pointerup', 'pointercancel', 'pointerleave']) select.addEventListener(name, cancelHold);
   close.addEventListener('click', (event) => {
     event.stopPropagation();
     closeTab(tab.id);
   });
-  item.append(select, close);
+  item.append(glyph, select, close);
   group.tabsElement.append(item);
 }
 
@@ -319,6 +348,10 @@ export function moveTabToGroup(tabId: string, destination: Group, collapseSource
   if (!tab || !source || !destination) {
     return;
   }
+  if (groups.get(destination.id) !== destination) {
+    notifyError(new Error('目标分屏已关闭，请重新选择'));
+    return;
+  }
   if (source.id === destination.id) {
     activateTab(tab.id);
     return;
@@ -344,12 +377,17 @@ export function closeTab(tabId: string, force = false, { endTerminal = true } = 
   if (!tab) {
     return false;
   }
+  if (!force && tab.type === 'terminal' && endTerminal && !tab.processExited) {
+    actions.confirmTerminalClose(tab);
+    return false;
+  }
   if (!force && tab.type === 'file' && (tab.dirty || tab.saving)) {
     if (!tab.closePending) actions.confirmFileClose(tab);
     return false;
   }
   const group = groups.get(tab.groupId);
-  if (desktop.focusMode) restoreFocus();
+  const wasFocused = desktop.focusedGroupId === group?.id;
+  if (group && desktop.focusMode?.groupId === group.id && groupTabs(group).length === 1) restoreFocus();
   if (tab.type === 'file' && !authState.loggingOut && !tab.deleted) {
     const previous = recentFiles.indexOf(tab.path);
     if (previous >= 0) recentFiles.splice(previous, 1);
@@ -362,28 +400,10 @@ export function closeTab(tabId: string, force = false, { endTerminal = true } = 
   if (tab.type === 'terminal') {
     tab.closed = true;
     clearTimeout(tab.reconnectTimer);
-    const terminate = endTerminal && !tab.processExited && !authState.loggingOut;
-    // A pending takeover only has the previous page's version until ready arrives.
-    if (terminate && tab.hasAttached && tab.sessionId)
-      endTerminalSession(tab.sessionId, tab.attachmentVersion).catch(() => {});
+    // The session manager handles explicit termination with the attachment version.
+    // Releasing a local view only detaches its own socket.
     tab.resizeObserver.disconnect();
-    if (terminate && tab.socket && tab.socket.readyState < WebSocket.CLOSING) {
-      const socket = tab.socket;
-      if (socket.readyState === WebSocket.OPEN) {
-        try {
-          socket.send(JSON.stringify({ type: 'close' } satisfies TerminalCommand));
-        } catch {
-          socket.close(1000, 'terminal tab closed');
-        }
-        window.setTimeout(() => {
-          if (socket.readyState < WebSocket.CLOSING) {
-            socket.close(1000, 'terminal tab closed');
-          }
-        }, 500);
-      } else if (socket.readyState === WebSocket.CONNECTING) {
-        // The open handler sends the explicit close as soon as the handshake completes.
-      }
-    }
+    tab.socket?.close();
     tab.term.dispose();
   } else {
     tab.deferred?.cancel?.();
@@ -407,9 +427,7 @@ export function closeTab(tabId: string, force = false, { endTerminal = true } = 
   }
   refreshGroup(group);
   collapseEmptyGroup(group);
-  if (groups.has(group.id)) {
-    focusGroup(group);
-  }
+  if (wasFocused && groups.has(group.id)) focusGroup(group);
   updateControls();
   scheduleWorkspaceSave();
   return true;

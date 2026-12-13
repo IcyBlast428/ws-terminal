@@ -25,7 +25,7 @@ function dropSideForPoint(group: Group, clientX: number, clientY: number) {
     ['bottom', Math.max(0, rect.bottom - clientY) / rect.height]
   ];
   distances.sort((a, b) => a[1] - b[1]);
-  return distances[0][0];
+  return distances[0][1] > 0.26 ? 'center' : distances[0][0];
 }
 
 function updateTabDrag(event: PointerEvent) {
@@ -70,6 +70,16 @@ function updateTabDrag(event: PointerEvent) {
   }
   desktop.tabDrag.targetGroup = group;
   desktop.tabDrag.side = dropSideForPoint(group, event.clientX, event.clientY);
+  if (desktop.tabDrag.side === 'center') {
+    if (source === group) {
+      desktop.tabDrag.side = null;
+      return;
+    }
+    desktop.tabDrag.moveOnly = true;
+    group.dropLayer.hidden = false;
+    group.dropLayer.classList.add('visible', 'tabs-target');
+    return;
+  }
   if (!desktop.tabDrag.side) {
     return;
   }
@@ -115,7 +125,7 @@ export function cancelTabDrag(event?: PointerEvent) {
 }
 
 export function beginTabDrag(event: PointerEvent, tab: Tab, item: HTMLElement) {
-  if (event.button !== 0 || desktop.tabDrag) {
+  if (event.pointerType === 'touch' || event.button !== 0 || desktop.tabDrag) {
     return;
   }
   activateTab(tab.id);
@@ -139,7 +149,7 @@ export function setSplitRatio(split: HTMLElement, ratio: number) {
   const horizontal = split.classList.contains('horizontal');
   const rect = split.getBoundingClientRect();
   const available = Math.max(1, (horizontal ? rect.width : rect.height) - 6);
-  const minimumPixels = horizontal ? 180 : 120;
+  const minimumPixels = horizontal ? 265 : 145;
   const minimumRatio = Math.min(0.4, minimumPixels / available);
   const nextRatio = Math.max(minimumRatio, Math.min(1 - minimumRatio, ratio));
   split.dataset.ratio = String(nextRatio);
@@ -213,9 +223,9 @@ export function createSplitDivider(split: HTMLElement, horizontal: boolean) {
   return divider;
 }
 
-function splitGroup(target: Group, side: string, tabId: string) {
+export function splitGroup(target: Group, side: string, tabId: string, ratio = 0.5) {
   const tab = tabs.get(tabId);
-  if (!tab || !target || !target.element.parentElement) {
+  if (!tab || !target || groups.get(target.id) !== target || !target.element.parentElement) {
     return;
   }
   const source = groups.get(tab.groupId);
@@ -236,5 +246,5 @@ function splitGroup(target: Group, side: string, tabId: string) {
   if (source && source !== target) {
     collapseEmptyGroup(source);
   }
-  setSplitRatio(split, 0.5);
+  setSplitRatio(split, ratio);
 }

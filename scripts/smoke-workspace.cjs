@@ -1,4 +1,5 @@
 'use strict';
+const { navigateFiles, editPath, openTools }=require('./browser-test-support.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
@@ -20,7 +21,7 @@ async function main() {
   const read = target => json('/api/filesystem/read', { method: 'POST', data: { path: target } });
   const write = async (target, content) => { const current = await read(target); return json('/api/filesystem/write', { method: 'POST', data: { path: target, content, expectedVersion: current.version } }); };
   const navigate = async target => {
-    await page.locator('#pathInput').fill(target); await page.getByRole('button', { name: '跳转目录', exact: true }).click();
+    await navigateFiles(page,target);
     await page.waitForFunction(target => document.querySelector('.tree-row')?.dataset.path === target && !document.querySelector('.tree-message') && document.querySelector('#treeSummary').textContent.includes('已加载'), target);
   };
   const closeDialog = () => page.getByRole('button', { name: '关闭窗口', exact: true }).click();
@@ -58,7 +59,7 @@ async function main() {
     for (const name of ['a.conf', 'b.txt']) { await mutate('create-file', fixture, name); await write(`${fixture}/${name}`, name === 'a.conf' ? '\uFEFFalpha\r\n\r\n' : 'bravo\n'); }
     await mutate('create-file', `${fixture}/nested`, '.hidden'); await write(`${fixture}/nested/.hidden`, 'hidden\n');
     await navigate(fixture);
-    await select(`${fixture}/a.conf`).check();
+    await page.locator('#multiSelectButton').click(); await select(`${fixture}/a.conf`).check();
     await treeItem(`${fixture}/b.txt`).click({ modifiers: ['Control'] });
     assert.equal(await page.locator('#selectionCount').textContent(), '2');
     await select(`${fixture}/b.txt`).focus(); await page.keyboard.press('Control+c');
@@ -67,7 +68,7 @@ async function main() {
     assert.equal(await page.locator('.operation-result.success').count(), 2); await closeDialog();
     assert.equal((await read(`${fixture}/dest/a.conf`)).content, '\uFEFFalpha\r\n\r\n');
     await navigate(fixture); await openFile('b.txt');
-    await select(`${fixture}/b.txt`).check(); await page.getByRole('button', { name: '剪切所选', exact: true }).click();
+    await page.locator('#multiSelectButton').click(); await select(`${fixture}/b.txt`).check(); await page.getByRole('button', { name: '剪切所选', exact: true }).click();
     await navigate(`${fixture}/dest`); await page.getByRole('button', { name: '粘贴到当前目录', exact: true }).click(); await confirmBatch('移动');
     assert.ok((await page.locator('.operation-result.error').textContent()).includes('already exists')); await closeDialog();
     assert.equal((await read(`${fixture}/b.txt`)).content, 'bravo\n');
@@ -76,10 +77,10 @@ async function main() {
     await replaceText('bravo-edited'); await editor().press('Control+s');
     await page.waitForFunction(() => document.querySelector('.file-pane.active .file-message').textContent === '已保存');
     assert.equal((await read(`${fixture}/moved/b.txt`)).content, 'bravo-edited\n');
-    await navigate(fixture); await select(`${fixture}/nested`).check();
+    await navigate(fixture); await page.locator('#multiSelectButton').click(); await select(`${fixture}/nested`).check();
     await page.getByRole('button', { name: '创建所选副本', exact: true }).click(); await confirmBatch('创建副本'); await closeDialog();
     assert.equal((await read(`${fixture}/nested copy/.hidden`)).content, 'hidden\n');
-    await navigate(`${fixture}/dest`); await page.getByRole('checkbox', { name: '全选可见条目', exact: true }).check();
+    await navigate(`${fixture}/dest`); await page.locator('#multiSelectButton').click(); await page.getByRole('checkbox', { name: '全选可见条目', exact: true }).check();
     assert.equal(await page.locator('#selectionCount').textContent(), '2');
     await page.getByRole('button', { name: '删除所选', exact: true }).click(); await confirmBatch('删除');
     assert.equal(await page.locator('.operation-result.success').count(), 2); await closeDialog();
@@ -95,7 +96,9 @@ async function main() {
     await replaceText('local-conflict'); await write(`${fixture}/saved.json`, 'external\n');
     const movedTab = page.getByRole('tab', { name: 'b.txt', exact: true });
     // A later focus change in the same frame must win over a queued tab activation.
+    await editPath(page);
     assert.equal(await movedTab.evaluate(async tab => {
+      tab.focus();
       tab.click();
       const path = document.querySelector('#pathInput');
       path.focus();
@@ -126,13 +129,15 @@ async function main() {
     await page.keyboard.press('Escape'); assert.equal(await page.locator('.focus-target').count(), 0); assert.equal(await page.locator('.split-layout').getAttribute('data-ratio'), ratio);
     await page.keyboard.press('Control+Alt+p'); await page.getByRole('combobox', { name: '搜索标签总览', exact: true }).fill('对照终端'); await page.keyboard.press('Enter');
     assert.equal(await page.getByRole('tab', { name: '对照终端', exact: true }).getAttribute('aria-selected'), 'true');
-    await page.keyboard.press('Control+Alt+w'); await page.getByRole('tab', { name: '对照终端', exact: true }).waitFor({ state: 'detached' });
+    await page.keyboard.press('Control+Alt+w');
+    await page.locator('#utilityDialog').getByRole('button',{name:'结束进程',exact:true}).click();
+    await page.locator('#utilityDialog').getByRole('button',{name:'确认结束',exact:true}).click(); await page.getByRole('tab', { name: '对照终端', exact: true }).waitFor({ state: 'detached' });
     await page.waitForFunction(async id => !(await (await fetch('/api/terminals')).json()).sessions.some(session => session.id === id), session.id);
     await page.getByRole('button', { name: '关闭 b.txt', exact: true }).click();
-    await page.getByRole('button', { name: '标签总览', exact: true }).click(); await page.getByRole('combobox', { name: '搜索标签总览', exact: true }).fill('b.txt');
+    await openTools(page); await page.getByRole('button', { name: '标签总览', exact: true }).click(); await page.getByRole('combobox', { name: '搜索标签总览', exact: true }).fill('b.txt');
     assert.ok((await page.locator('.picker-list').textContent()).includes('最近关闭')); await page.keyboard.press('Enter'); await page.getByRole('tab', { name: 'b.txt', exact: true }).waitFor();
     await navigate(fixture); assert.equal(await page.locator('#breadcrumbs button[aria-current]').getAttribute('title'), fixture);
-    await page.locator('#pathInput').fill(fixture + '/mo'); await page.waitForFunction(() => document.querySelector('#pathSuggestions option')?.value.endsWith('/moved/'));
+    await editPath(page); await page.locator('#pathInput').fill(fixture + '/mo'); await page.waitForFunction(() => document.querySelector('#pathSuggestions option')?.value.endsWith('/moved/'));
     await page.locator('#pathInput').press('Tab'); assert.equal(await page.locator('#pathInput').inputValue(), fixture + '/moved/');
     await page.locator('#pathInput').press('Enter'); await page.getByRole('treeitem', { name: 'b.txt', exact: true }).waitFor();
     await page.getByRole('button', { name: `打开目录 ${fixture}`, exact: true }).click(); await page.getByRole('treeitem', { name: 'a.conf', exact: true }).waitFor();

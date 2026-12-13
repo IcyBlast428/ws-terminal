@@ -1,0 +1,318 @@
+/* The file panel responds to its actual width, including a resized sidebar. */
+#filesPanel {
+  --file-space: 8px;
+  --file-target: 29px;
+  container: file-panel / inline-size;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+#filesPanel[hidden], #filesPanel [hidden], #treeContextMenu[hidden], #treeContextMenu [hidden] {
+  display: none;
+}
+
+#filesPanel > * { flex: none; min-width: 0; }
+#filesPanel button { background: transparent; border: none; color: var(--muted); }
+#filesPanel button:hover:not(:disabled) { background: var(--panel-strong); color: var(--text); }
+#filesPanel .icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  width: var(--file-target);
+  height: var(--file-target);
+  min-width: 0;
+  border-radius: 6px;
+}
+#filesPanel .icon-button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
+
+#filesPanel .explorer-header { display: block; padding: 4px var(--file-space) 0; border: none; }
+#filesPanel :is(.explorer-navigation, .breadcrumbs) {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  padding: 0;
+  border: none;
+  min-width: 0;
+  overflow: hidden;
+}
+#filesPanel .explorer-navigation { gap: 3px; }
+#filesPanel .breadcrumbs .icon-button { width: min(14cqw, var(--file-target)); }
+#filesPanel .breadcrumb-parts {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  gap: 0;
+  align-items: center;
+  overflow-x: auto;
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+}
+#filesPanel .breadcrumb-parts button {
+  flex: none;
+  min-width: 0;
+  max-width: 100%;
+  height: var(--file-target);
+  padding: 0 5px;
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#filesPanel .breadcrumb-parts button:nth-child(n + 3)::before {
+  display: inline-block;
+  margin-right: 6px;
+  content: '/';
+  color: var(--muted);
+}
+#filesPanel .breadcrumb-parts [aria-current] { color: var(--text); font-weight: 550; }
+#filesPanel :is(#pathInput, #treeFilter) { min-width: 0; width: 0; flex: 1; font-size: 13px; color: var(--text); }
+#filesPanel #pathInput {
+  height: var(--file-target);
+  background: var(--surface);
+  padding: 0 6px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+}
+
+#filesPanel .explorer-actions, #filesPanel .batch-actions {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  align-items: center;
+  gap: 2px;
+  width: auto;
+  padding: 2px var(--file-space) 5px;
+}
+#filesPanel .batch-actions { grid-template-columns: repeat(4, minmax(0, 1fr)); padding: 0; }
+#filesPanel :is(.explorer-actions,.batch-actions) .icon-button { width: 100%; max-width: 48px; justify-self: center; }
+
+#filesPanel .explorer-filters {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 3px 1px 8px;
+  margin: 0 var(--file-space) 6px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  color: var(--muted);
+}
+#filesPanel .explorer-filters:focus-within { border-color: var(--accent); }
+#filesPanel .explorer-filters label { display: flex; align-items: center; }
+#filesPanel #treeFilter {
+  height: var(--file-target);
+  background: transparent;
+  border: 0;
+  padding: 0 2px;
+}
+#filesPanel #treeFilter::placeholder { color: var(--muted); opacity: 1; }
+#filesPanel #treeSearchMode {
+  min-width: 0;
+  width: 82px;
+  height: var(--file-target);
+  border: none;
+  background: var(--surface);
+  border-left: 1px solid var(--line);
+  border-radius: 0;
+  font-size: 12px;
+  color: var(--muted);
+  padding: 0 3px;
+}
+
+#filesPanel :is(.selection-toolbar, .clipboard-row, .transfer-status) {
+  padding: 5px;
+  margin: 0 var(--file-space) 6px;
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+}
+#filesPanel .selection-toolbar { display: block; }
+#filesPanel :is(.selection-info, .selection-info label, #hiddenSelection, .clipboard-row, .transfer-status) {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+#filesPanel .selection-info label { min-height: var(--file-target); gap: 7px; padding: 0 5px; }
+#filesPanel input[type="checkbox"] {
+  min-width: 15px;
+  width: 15px;
+  height: 15px;
+  padding: 0;
+  margin: 0;
+  accent-color: var(--accent);
+}
+#filesPanel :is(.selection-info,.clipboard-row,#hiddenSelection) button:not(.icon-button) {
+  padding: 0 5px;
+  height: var(--file-target);
+  color: var(--accent);
+}
+#filesPanel #hiddenSelection { color: var(--warning); padding-left: 5px; }
+#filesPanel #deleteEntriesButton:not(:disabled) { color: var(--danger); }
+#filesPanel :is(.clipboard-row,.transfer-status) span { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+#filesPanel .bookmarks:not(:empty) {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 2px;
+  margin: 0 var(--file-space) 5px;
+  padding: 0;
+  overflow-x: auto;
+}
+#filesPanel .bookmarks:empty { display: none; }
+#filesPanel .bookmarks button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 90%;
+  margin: 0;
+  padding: 0 5px;
+  font-size: 12px;
+  height: var(--file-target);
+  flex: none;
+}
+#filesPanel .bookmarks button svg { flex: none; width: 13px; color: var(--warning); }
+#filesPanel .bookmarks span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+#filesPanel .directory-tree {
+  flex: 1 0 72px;
+  overflow: auto;
+  padding: 2px 5px 10px;
+  font-size: var(--tree-font-size, 14px);
+}
+#filesPanel .tree-list { list-style: none; padding: 0; margin: 0; }
+#filesPanel .tree-row {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  width: 100%;
+  min-width: 0;
+  border-radius: 5px;
+  padding: 0 2px 0 min(22%, calc(2px + var(--tree-depth, 0) * 12px));
+  color: var(--text);
+  height: max(var(--file-target), 1.65em);
+}
+#filesPanel .tree-main {
+  display: grid;
+  grid-template-columns: 12px 17px minmax(0, 1fr);
+  align-items: center;
+  flex: 1;
+  gap: 3px;
+  min-width: 0;
+  width: 0;
+  padding: 0 2px;
+  height: 100%;
+  font-size: inherit;
+  text-align: left;
+  color: inherit;
+  background: transparent;
+  border-radius: 5px;
+}
+#filesPanel .tree-row:is(:hover,:focus-within) { background: var(--panel-strong); }
+#filesPanel .tree-row .tree-main:hover { background: transparent; color: inherit; }
+#filesPanel .tree-row:is(.current,.selected) { color: var(--accent); background: var(--accent-soft); box-shadow: none; }
+#filesPanel .tree-row.cut-entry .tree-name { opacity: .6; }
+#filesPanel .tree-row .tree-name { color: inherit; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+#filesPanel .tree-action {
+  padding: 0;
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  min-width: 0;
+  width: var(--file-target);
+  height: var(--file-target);
+  opacity: 0;
+}
+#filesPanel .tree-row:is(:hover,:focus-within) .tree-action { opacity: 1; }
+#filesPanel .tree-icon, #filesPanel .tree-chevron {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  color: var(--muted);
+}
+#filesPanel .tree-chevron { height: 100%; }
+#filesPanel .tree-chevron svg { width: 13px; }
+#filesPanel .tree-icon.directory { color: var(--warning); }
+#filesPanel .tree-icon.code { color: var(--accent); }
+#filesPanel .tree-icon.config { color: light-dark(#8151a4, #b8a1e3); }
+#filesPanel :is(.tree-icon.text, .tree-icon.image, .tree-icon.symlink) { color: light-dark(#356397, #85b9e9); }
+#filesPanel .tree-size {
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  max-width: 34%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#filesPanel .directory-tree:not(.is-selecting) .tree-select { display: none; }
+#filesPanel .is-selecting .tree-select { margin: 0 3px; }
+#filesPanel .is-selecting .tree-select:disabled:not(:checked) { visibility: hidden; }
+#filesPanel .tree-limit { padding: 5px 6px; }
+#filesPanel .tree-limit button { padding: 0 6px; font-size: 12px; max-width: 100%; min-height: var(--file-target); color: var(--accent); }
+#filesPanel .tree-summary {
+  font-size: 12px;
+  color: var(--muted);
+  padding: 6px 12px;
+  border-top: 1px solid var(--line);
+}
+#filesPanel .tree-summary:empty { display: none; }
+#filesPanel :is(.tree-message,.tree-empty) { padding: 8px 12px; overflow-wrap: anywhere; font-size: 12px; color: var(--muted); }
+.file-drop-target { box-shadow: inset 0 0 0 2px var(--accent); }
+
+#treeContextMenu {
+  position: fixed;
+  z-index: 100;
+  width: 185px;
+  padding: 5px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  box-shadow: 0 10px 26px rgb(0 0 0 / 18%);
+  max-height: calc(100dvh - 12px);
+  overflow-y: auto;
+}
+#treeContextMenu button {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 9px;
+  padding: 0 9px;
+  width: 100%;
+  height: 31px;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+}
+#treeContextMenu button:is(:hover,:focus-visible):not(:disabled) { background: var(--panel-strong); }
+#treeContextMenu button.danger { color: var(--danger); }
+#treeContextMenu :is([data-action="copy"], [data-action="copy-path"], [data-action="delete"]) { margin-top: 5px; }
+
+@container file-panel (max-width: 220px) {
+  #filesPanel .explorer-filters label { display: none; }
+  #filesPanel .tree-size { max-width: 27%; }
+  #filesPanel .tree-row { padding-left: min(14%, calc(1px + var(--tree-depth, 0) * 9px)); }
+  #filesPanel .is-selecting .tree-size { display: none; }
+}
+@container file-panel (max-width: 192px) {
+  #filesPanel .tree-size { display: none; }
+  #filesPanel .explorer-filters { padding-left: 4px; }
+  #filesPanel .breadcrumbs .icon-button { width: 22px; }
+  #filesPanel #treeSearchMode { width: 72px; }
+}
+@media (pointer: coarse) {
+  #filesPanel { --file-target: 42px; }
+  #filesPanel .tree-action { opacity: 1; }
+  #filesPanel .tree-main { grid-template-columns: 22px 17px minmax(0, 1fr); }
+  #filesPanel input[type="checkbox"] { min-width: 20px; width: 20px; height: 20px; }
+  #treeContextMenu button { height: 42px; }
+  #filesPanel :is(#pathInput, #treeFilter) { font-size: 16px; }
+}

@@ -1,7 +1,8 @@
 'use strict';
 const assert = require('node:assert/strict');
+const { join } = require('node:path');
 const { randomUUID } = require('node:crypto');
-const { chromium, baseURL, token, browserOptions } = require('./browser-test-support.cjs');
+const { chromium, baseURL, token, outputFolder, browserOptions, navigateFiles, openTools } = require('./browser-test-support.cjs');
 
 async function main() {
   const browser = await chromium.launch(browserOptions);
@@ -23,10 +24,31 @@ async function main() {
   const message = text => page.waitForFunction(value => document.querySelector('.file-pane.active .file-message')?.textContent.includes(value), text);
   const tree = name => page.getByRole('treeitem', { name, exact: true });
   const open = async name => {
-    await page.getByLabel('目录路径', { exact: true }).fill(dir);
-    await button('跳转目录').click();
+    await navigateFiles(page, dir);
     await tree(name).click();
     await editor.waitFor();
+  };
+  // Resize the editor pane inside a desktop window, just like a split. Viewport
+  // media queries alone would leave the save button offscreen in these cases.
+  const checkToolbar = async primary => {
+    const pane = page.locator('.file-pane.active');
+    const toolbar = pane.locator('.file-toolbar');
+    for (const width of [205, 320, 390, 527]) {
+      await pane.evaluate((el, value) => { el.style.width = value + 'px'; }, width);
+      assert.equal(await toolbar.evaluate(el => el.scrollWidth <= el.clientWidth), true, 'toolbar overflow at ' + width);
+      assert.ok(await pane.locator('.file-path-tail').isVisible(), 'visible filename at ' + width);
+      assert.ok(await pane.locator('.editor-statusbar').evaluate(el => el.scrollWidth <= el.clientWidth), 'status bar at ' + width);
+      if (primary === '比较并合并') {
+        assert.ok(await button('另存为').isVisible() && await button('重新读取文件').isVisible());
+        if (width === 205) await pane.screenshot({ path: join(outputFolder, 'workbench-1.6-narrow-conflict.png') });
+      }
+      const bounds = await toolbar.boundingBox();
+      for (const name of [primary, '更多文件操作']) {
+        const target = await button(name).boundingBox();
+        assert.ok(target && target.width > 0 && target.x >= bounds.x && target.x + target.width <= bounds.x + bounds.width + 1, name + ' at ' + width);
+      }
+    }
+    await pane.evaluate(el => el.style.removeProperty('width'));
   };
   const drafts = async () => {
     const vault = await page.evaluate(() => localStorage.getItem('ws-terminal-draft-vault'));
@@ -44,21 +66,28 @@ async function main() {
     const csv = '\uFEFFid,value\r\n1,"hello\nworld"\r\n2,last\r\n';
     await post('save-as', { path: path('mixed.csv'), content: csv });
     await open('note.conf');
+    await openTools(page);
     await button('短期草稿').click();
     await page.getByRole('checkbox', { name: '加密草稿自动备份' }).check();
     await button('关闭窗口').click();
     await editor.fill('local');
     await message('加密草稿已备份');
+    await checkToolbar('保存');
+    assert.equal(await page.locator('.file-pane.active .file-health').textContent(), '未保存');
     await post('write', { path: path('note.conf'), content: 'newer\n', expectedVersion: original.version });
     await page.reload();
     await button('恢复草稿').click();
     await message('草稿基于旧版本');
+    await checkToolbar('比较并合并');
+    assert.equal(await button('保存').count(), 0);
+    await page.screenshot({ path: join(outputFolder, 'workbench-1.6-conflict.png') });
     const backedUp = page.waitForResponse(res => res.url().endsWith('/api/drafts') && res.request().method() === 'PUT');
     await editor.fill('local-edited');
     assert.ok((await backedUp).ok());
     assert.equal((await drafts())[0].baseVersion, original.version);
     await editor.press('Control+s');
     await message('请比较并合并');
+    await openTools(page);
     await button('保存全部').click();
     await page.locator('.operation-result.error').waitFor();
     await button('关闭窗口').click();
@@ -76,8 +105,8 @@ async function main() {
     await editor.press('Control+s');
     await intercepted;
     assert.ok(await button('重新读取文件').isDisabled());
-    await page.getByLabel('目录路径', { exact: true }).fill(dir);
-    await button('跳转目录').click();
+    assert.ok(await button('保存中').isDisabled());
+    await navigateFiles(page, dir);
     await tree('note.conf').click({ button: 'right' });
     await page.getByRole('menuitem', { name: '重命名', exact: true }).click();
     await page.locator('#entryNameInput').fill('renamed.conf');
@@ -113,6 +142,12 @@ async function main() {
     await button('关闭 note.conf').click();
 
     await open('mixed.csv');
+    await button('更多文件操作').click();
+    const filter = page.getByRole('combobox', { name: '搜索文件操作', exact: true });
+    await filter.fill('历史版本');
+    await filter.press('Enter');
+    await page.getByText('暂无历史版本', { exact: true }).waitFor();
+    await button('关闭窗口').click();
     await editor.press('Control+Shift+s');
     await page.getByLabel('新文件的完整路径', { exact: true }).fill(path('copy.csv'));
     await button('确认').click();
@@ -123,7 +158,7 @@ async function main() {
     await message('已保存');
     assert.equal((await read('copy.csv')).content, csv.replace('last', 'updated'));
     assert.deepEqual(errors, []);
-    console.log('Document recovery, cross-window revisions, guarded saves, rename and mixed CSV checks passed');
+    console.log('Responsive file toolbar, conflict actions, document recovery, revisions, guarded saves, rename and mixed CSV checks passed');
   } finally {
     release?.();
     const vault = await page.evaluate(() => localStorage.getItem('ws-terminal-draft-vault')).catch(() => null);

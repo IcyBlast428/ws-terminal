@@ -1,3 +1,4 @@
+import { refreshSidebar } from './sidebar.js';
 import { type DirectoryEntry, type Mutation, type FileMutation, type Operation } from '../shared/filesystem.js';
 import {
   hideTreeContextMenu,
@@ -20,7 +21,7 @@ import { postFile } from './filesystem-api.js';
 import { closeTab } from './layout.js';
 import { beginPathChange, updateOpenPaths } from './open-paths.js';
 import { basename, containsPath, dirname, normalizePath } from './paths.js';
-import { updateSelectionControls } from './selection.js';
+import { confirmSelectionScope, updateSelectionControls } from './selection.js';
 import {
   authState,
   documentsState,
@@ -99,6 +100,7 @@ export function sendMutation(operation: Mutation, path: string, name = '') {
 function closeTabsUnderPath(path: string) {
   for (let index = recentFiles.length - 1; index >= 0; index--)
     if (recentFiles[index] === path || recentFiles[index].startsWith(`${path}/`)) recentFiles.splice(index, 1);
+  refreshSidebar();
   for (const tab of [...tabs.values()]) {
     if (tab.type === 'file' && containsPath(path, tab.path)) {
       tab.deleted = true;
@@ -154,7 +156,10 @@ function receiveMutation(message: FileMutation & { requestId: string }) {
   setStatus('ready', '文件操作完成');
 }
 
-export function setFileClipboard(operation: 'copy' | 'move', paths = [...selectedEntries]) {
+export async function setFileClipboard(operation: 'copy' | 'move', paths = [...selectedEntries]) {
+  if (!authState.authenticated || explorer.batchBusy || !paths.length) return;
+  if (paths.some((path) => selectedEntries.has(path)))
+    paths = await confirmSelectionScope(paths, operation === 'move' ? '剪切' : '复制');
   paths = WorkbenchModel.topLevelPaths(paths.filter((value) => value !== '/'));
   if (!paths.length) return;
   explorer.fileClipboard = { operation, paths };
@@ -167,6 +172,9 @@ export async function batchFiles(
   destination = explorer.currentCwd
 ) {
   if (!authState.authenticated || explorer.batchBusy) return;
+  if (operation === 'delete' || operation === 'duplicate') {
+    paths = await confirmSelectionScope(paths, operation === 'delete' ? '删除' : '创建副本');
+  }
   paths = WorkbenchModel.topLevelPaths(paths);
   if (!paths.length) return;
   if (paths.length > 100) {

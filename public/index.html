@@ -3,91 +3,149 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>WS Terminal</title>
+    <title>WSTerm</title>
     <link rel="stylesheet" href="/vendor/xterm.css" />
-    <link rel="stylesheet" href="/assets/app.css?v=1.5.0" />
-    <link rel="stylesheet" href="/assets/workbench-extra.css?v=1.5.0" />
+    <link rel="stylesheet" href="/assets/app.css?v=1.6.0" />
+    <link rel="stylesheet" href="/assets/workbench-extra.css?v=1.6.0" />
+    <link rel="stylesheet" href="/assets/shell.css?v=1.6.0" />
+    <link rel="stylesheet" href="/assets/explorer.css?v=1.6.0" />
+    <link rel="stylesheet" href="/assets/editor-tools.css?v=1.6.0" />
+    <link rel="stylesheet" href="/assets/sessions.css?v=1.6.0" />
   </head>
   <body>
     <main class="shell-page">
       <header class="topbar">
-        <div class="topbar-leading">
-          <button class="sidebar-toggle" id="sidebarToggleButton" type="button" title="隐藏目录" aria-label="隐藏目录" aria-expanded="true">
-            <span class="sidebar-toggle-icon" aria-hidden="true"></span>
+        <div class="bar-start">
+          <button id="sidebarToggleButton" class="icon-button" aria-label="隐藏侧栏" title="隐藏侧栏" aria-controls="fileExplorer" aria-expanded="true"></button>
+          <span class="brand"><span data-icon="terminal"></span>WSTerm</span>
+          <button id="hostButton" aria-label="查看连接信息" title="查看连接信息">
+            <span id="hostDot"></span><span id="nodeName">连接中</span>
+            <span class="identity-chip"><span data-icon="shield"></span><span id="nodeUser"></span></span>
           </button>
-          <div class="brand">
-            <span class="status-dot" id="statusDot"></span>
-            <span class="title" id="title">WS Terminal</span>
-            <span class="node-identity" id="nodeIdentity"></span>
-            <span class="meta" id="meta"></span>
-          </div>
+          <span id="nodeIdentity" hidden></span><span id="title" hidden></span>
         </div>
-        <div class="controls" id="connectForm">
-          <button id="connectButton" type="button">重新连接</button>
-          <button id="disconnectButton" type="button" title="结束当前终端进程">结束终端</button>
-          <button id="logoutButton" type="button">退出</button>
-          <button class="icon-button" id="sessionsButton" type="button" title="终端会话" aria-label="终端会话" data-icon="sessions"></button>
-          <button class="icon-button" id="auditButton" type="button" title="操作记录" aria-label="操作记录" data-icon="audit"></button>
-          <button class="icon-button" id="draftsButton" type="button" title="短期草稿" aria-label="短期草稿" data-icon="draft"></button>
-          <button class="icon-button" id="saveAllButton" type="button" title="保存全部" aria-label="保存全部" data-icon="save-all"></button>
-          <button class="icon-button" id="tabOverviewButton" type="button" title="标签总览" aria-label="标签总览" data-icon="tabs"></button>
-          <button class="icon-button" id="commandButton" type="button" title="命令面板" aria-label="命令面板" data-icon="command"></button>
-          <button class="icon-button" id="settingsButton" type="button" title="设置" aria-label="设置" data-icon="settings"></button>
-          <div class="font-size-control" aria-label="终端字号">
-            <button id="decreaseFontButton" type="button" title="减小终端字号" aria-label="减小终端字号">−</button>
+        <button id="commandButton" class="quick-open" aria-label="命令面板" title="快速打开文件、标签或命令 (Ctrl+Shift+P)">
+          <span data-icon="search"></span><span class="quick-label">快速打开</span><kbd>Ctrl ⇧ P</kbd>
+        </button>
+        <div class="bar-end">
+          <button id="connectButton" hidden>重新连接</button>
+          <button id="sessionsButton" aria-label="终端会话" title="终端会话"><span data-icon="tabs"></span><span class="session-label">会话</span><span id="sessionBadge" hidden></span></button>
+          <button id="settingsButton" class="icon-button" title="设置 (Ctrl+,)" aria-label="设置" data-icon="settings"></button>
+          <button id="toolsButton" class="icon-button" title="更多操作" aria-label="更多操作" aria-expanded="false" aria-controls="toolsMenu" data-icon="more"></button>
+        </div>
+        <div class="tools-menu" id="toolsMenu" hidden>
+          <button id="compactSettings"><span data-icon="settings"></span>设置</button>
+          <button id="tabOverviewButton"><span data-icon="tabs"></span>标签总览<kbd aria-hidden="true">Ctrl Alt P</kbd></button>
+          <button id="saveAllButton"><span data-icon="save-all"></span>保存全部<kbd aria-hidden="true">Ctrl Alt S</kbd></button>
+          <button id="draftsButton"><span data-icon="draft"></span>短期草稿</button>
+          <button id="auditButton"><span data-icon="audit"></span>操作记录</button>
+          <div class="font-size-control" role="group" aria-label="终端字号">
+            <span>终端字号</span>
+            <button id="decreaseFontButton" aria-label="减小终端字号" title="减小终端字号">−</button>
             <output id="fontSizeValue" aria-live="polite">14</output>
-            <button id="increaseFontButton" type="button" title="增大终端字号" aria-label="增大终端字号">+</button>
+            <button id="increaseFontButton" aria-label="增大终端字号" title="增大终端字号">+</button>
           </div>
+          <button id="disconnectButton"><span data-icon="stop"></span>断开或结束终端…</button>
+          <button id="logoutButton"><span data-icon="logout"></span>退出</button>
         </div>
       </header>
       <div class="workspace" id="workspace">
-        <aside class="file-explorer" id="fileExplorer" aria-label="目录结构">
-          <div class="explorer-header">
-            <div class="explorer-heading">
-              <span class="explorer-title">目录</span>
-              <span class="cwd-path" id="cwdPath">等待连接</span>
-            </div>
-            <div class="explorer-actions">
-              <button class="icon-button" id="createFileButton" type="button" title="新建文件" aria-label="新建文件"><span class="icon file-add-icon"></span></button>
-              <button class="icon-button" id="createDirectoryButton" type="button" title="新建目录" aria-label="新建目录"><span class="icon folder-add-icon"></span></button>
-              <button class="icon-button refresh-icon" id="refreshTreeButton" type="button" title="刷新目录" aria-label="刷新目录">↻</button>
-            </div>
-          </div>
-          <form class="explorer-navigation" id="pathForm">
-            <input id="pathInput" aria-label="目录路径" value="/" autocomplete="off" list="pathSuggestions" />
-            <datalist id="pathSuggestions"></datalist>
-            <button type="submit" class="icon-button" aria-label="跳转目录" title="跳转目录" data-icon="right"></button>
-          </form>
-          <nav class="breadcrumbs" id="breadcrumbs" aria-label="目录面包屑"></nav>
-          <div class="explorer-filters">
-            <input id="treeFilter" type="search" aria-label="筛选目录条目" placeholder="筛选名称" />
-            <button class="icon-button" id="hiddenButton" type="button" title="显示隐藏文件" aria-label="显示隐藏文件" aria-pressed="false" data-icon="hidden"></button>
-            <button class="icon-button" id="uploadButton" type="button" title="上传文件" aria-label="上传文件" data-icon="upload"></button>
-          </div>
-          <div class="explorer-search-scope"><select id="treeSearchMode" aria-label="目录搜索范围"><option value="local">筛选已加载条目</option><option value="remote">搜索当前目录全部条目</option></select></div>
-          <div id="treeSummary" class="tree-summary" role="status"></div>
-          <div class="selection-toolbar" id="selectionToolbar">
-            <input type="checkbox" id="selectAllEntries" aria-label="全选可见条目" />
-            <span id="selectionCount">0</span>
-            <button class="icon-button" id="copyEntriesButton" type="button" aria-label="复制所选" title="复制所选" data-icon="copy"></button>
-            <button class="icon-button" id="cutEntriesButton" type="button" aria-label="剪切所选" title="剪切所选" data-icon="cut"></button>
-            <button class="icon-button" id="pasteEntriesButton" type="button" aria-label="粘贴到当前目录" title="粘贴到当前目录" data-icon="paste"></button>
-            <button class="icon-button" id="duplicateEntriesButton" type="button" aria-label="创建所选副本" title="创建所选副本" data-icon="duplicate"></button>
-            <button class="icon-button" id="deleteEntriesButton" type="button" aria-label="删除所选" title="删除所选" data-icon="delete"></button>
-          </div>
-          <div id="clipboardStatus" class="tree-summary" role="status"></div>
-          <div class="bookmarks" id="bookmarks"></div>
-          <div class="transfer-status" id="transferStatus" hidden></div>
-          <nav class="directory-tree" id="directoryTree" aria-label="服务器目录树">
-            <div class="tree-placeholder">连接终端后显示目录</div>
+        <div id="drawerShade" aria-hidden="true"></div>
+        <aside class="file-explorer" id="fileExplorer" aria-label="工作台侧栏">
+          <nav class="side-nav" aria-label="侧栏切换">
+            <button id="sessionsSwitch" aria-controls="sessionsPanel" aria-pressed="true"><span data-icon="tabs"></span>会话</button>
+            <button id="filesSwitch" aria-controls="filesPanel" aria-pressed="false"><span data-icon="directory"></span>文件</button>
           </nav>
+          <div id="sessionsPanel">
+            <div class="side-label">终端会话<span id="sessionCount"></span></div>
+            <div id="sessionList"></div>
+            <button id="newSession" aria-label="在工作区新建终端"><span data-icon="plus"></span>新建终端</button>
+            <div class="recent-heading side-label">最近文件<button id="browseFiles" title="浏览文件">浏览文件<span data-icon="right"></span></button></div>
+            <div id="recentList"></div>
+          </div>
+          <div id="filesPanel" hidden>
+            <div id="pairHint" role="status" hidden>
+              选择文件，在终端上方打开
+              <button id="cancelPair" class="icon-button" aria-label="取消上下分屏" title="取消上下分屏" data-icon="close"></button>
+            </div>
+            <div class="explorer-header">
+              <span id="cwdPath" hidden>等待连接</span>
+              <nav class="breadcrumbs" id="breadcrumbs" aria-label="目录面包屑"></nav>
+              <form class="explorer-navigation" id="pathForm" hidden>
+                <input id="pathInput" aria-label="目录路径" value="/" autocomplete="off" list="pathSuggestions" spellcheck="false" />
+                <datalist id="pathSuggestions"></datalist>
+                <button type="submit" class="icon-button" aria-label="跳转目录" title="跳转目录" data-icon="right"></button>
+                <button type="button" id="cancelPathButton" class="icon-button" aria-label="取消编辑路径" title="取消编辑路径" data-icon="close"></button>
+              </form>
+            </div>
+            <div class="explorer-actions" role="group" aria-label="目录操作">
+              <button class="icon-button" id="createFileButton" type="button" title="新建文件" aria-label="新建文件"></button>
+              <button class="icon-button" id="createDirectoryButton" type="button" title="新建目录" aria-label="新建目录"></button>
+              <button class="icon-button" id="uploadButton" type="button" title="上传文件" aria-label="上传文件" data-icon="upload"></button>
+              <button class="icon-button" id="refreshTreeButton" type="button" title="刷新目录" aria-label="刷新目录"></button>
+              <button class="icon-button" id="hiddenButton" type="button" title="显示隐藏文件" aria-label="显示隐藏文件" aria-pressed="false" data-icon="hidden"></button>
+              <button class="icon-button" id="multiSelectButton" type="button" aria-label="多选" title="多选" aria-pressed="false" aria-controls="selectionToolbar" data-icon="check-list"></button>
+            </div>
+            <div class="explorer-filters">
+              <label for="treeFilter" aria-hidden="true" data-icon="search"></label>
+              <input id="treeFilter" type="search" aria-label="筛选目录条目" placeholder="筛选名称" />
+              <select id="treeSearchMode" aria-label="目录搜索范围" title="目录搜索范围">
+                <option value="local">已加载</option><option value="remote">整个目录</option>
+              </select>
+            </div>
+            <div class="selection-toolbar" id="selectionToolbar" hidden>
+              <div class="selection-info">
+                <label><input type="checkbox" id="selectAllEntries" aria-label="全选可见条目" /><span>已选 <span id="selectionCount">0</span> 项</span></label>
+                <button id="clearSelectionButton" type="button" aria-label="清空全部选择">清空全部</button>
+              </div>
+              <div id="hiddenSelection" role="status" hidden>
+                <span id="hiddenSelectionText"></span>
+                <button id="keepVisibleButton" type="button">仅保留可见项</button>
+              </div>
+              <div class="batch-actions">
+                <button class="icon-button" id="copyEntriesButton" type="button" aria-label="复制所选" title="复制所选" data-icon="copy"></button>
+                <button class="icon-button" id="cutEntriesButton" type="button" aria-label="剪切所选" title="剪切所选" data-icon="cut"></button>
+                <button class="icon-button" id="duplicateEntriesButton" type="button" aria-label="创建所选副本" title="创建所选副本" data-icon="duplicate"></button>
+                <button class="icon-button" id="deleteEntriesButton" type="button" aria-label="删除所选" title="删除所选" data-icon="delete"></button>
+              </div>
+            </div>
+            <div class="clipboard-row" id="clipboardRow" hidden>
+              <span id="clipboardStatus" role="status"></span>
+              <button id="pasteEntriesButton" type="button" aria-label="粘贴到当前目录" title="粘贴到当前目录">粘贴</button>
+              <button id="clearClipboardButton" class="icon-button" type="button" aria-label="清空剪贴板" title="清空剪贴板" data-icon="close"></button>
+            </div>
+            <div class="bookmarks" id="bookmarks"></div>
+            <div class="transfer-status" id="transferStatus" hidden></div>
+            <nav class="directory-tree" id="directoryTree" aria-label="服务器目录树">
+              <div class="tree-placeholder">连接后显示目录</div>
+            </nav>
+            <div id="treeSummary" class="tree-summary" role="status"></div>
+          </div>
         </aside>
         <div class="explorer-resizer" id="explorerResizer" role="separator" aria-label="调整目录宽度" aria-orientation="vertical" tabindex="0"></div>
         <section class="workbench" aria-label="终端和文本文件">
           <div class="layout-root" id="layoutRoot"></div>
         </section>
       </div>
+      <div class="terminal-keys" id="terminalKeys" role="group" aria-label="终端辅助键" hidden>
+        <button data-key="escape">Esc</button>
+        <button data-key="tab">Tab</button>
+        <button data-key="ctrl" aria-pressed="false" title="与下一键组合">Ctrl</button>
+        <button data-key="up" data-icon="up" aria-label="上方向键"></button>
+        <button data-key="down" data-icon="arrow-down" aria-label="下方向键"></button>
+        <button data-key="left" data-icon="arrow-left" aria-label="左方向键"></button>
+        <button data-key="right" data-icon="arrow-right" aria-label="右方向键"></button>
+      </div>
+      <footer class="status-bar">
+        <span id="statusDot" class="status-dot"></span>
+        <span id="meta" role="status"></span>
+        <button class="icon-button" id="locateCwd" aria-label="定位到终端目录" title="定位到终端目录" data-icon="locate" hidden></button>
+        <span class="status-fill"></span>
+        <button id="openTabs" title="标签总览 (Ctrl+Alt+P)" aria-label="查看所有标签"><span data-icon="tabs"></span><span class="switch-label">标签</span><span id="tabCount">0</span></button>
+        <span id="shellDetails"></span>
+      </footer>
     </main>
+    <div id="logoutProgress" role="status" hidden>正在退出登录…</div>
     <div class="context-menu" id="treeContextMenu" role="menu" hidden>
       <button type="button" data-action="create-file" role="menuitem">新建文件</button>
       <button type="button" data-action="create-directory" role="menuitem">新建目录</button>
@@ -141,6 +199,6 @@
         </div>
       </form>
     </dialog>
-    <script type="module" src="/assets/app.bundle.js?v=1.5.0"></script>
+    <script type="module" src="/assets/app.bundle.js?v=1.6.0"></script>
   </body>
 </html>

@@ -94,4 +94,3 @@ html[data-theme="light"] .login-rain { opacity: 0.42; }
 .image-preview.fit { display: flex; align-items: center; justify-content: center; }
 .pdf-preview canvas { display: block; margin: 0 auto; background: white; box-shadow: 0 1px 6px rgb(0 0 0 / 15%); }
 @media (max-width: 600px) { .settings-layout { display: block; } .settings-tabs { flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line); padding: 0 0 8px; margin-bottom: 8px; } .settings-tabs button { flex-shrink: 0; } .settings-sections { padding: 0; } .settings-field { grid-template-columns: minmax(100px, 1fr) minmax(100px, 1fr); } .editor-statusbar { gap: 4px; } }
-@media (max-width: 480px) { .controls .icon-button { flex: 0 0 30px; width: 30px; height: 30px; padding: 5px; } }

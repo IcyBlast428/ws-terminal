@@ -1,7 +1,8 @@
+import { refreshSidebar } from './sidebar.js';
 import { renderFile } from './document-content.js';
 import { flushDraft, removeDraft } from './drafts.js';
 import { basename, containsPath } from './paths.js';
-import { authState, changingPaths, documentsState, tabs } from './state.js';
+import { authState, changingPaths, documentsState, recentFiles, tabs } from './state.js';
 import type { FileTab } from './types.js';
 import { notifyError } from './ui.js';
 import { refreshPreview } from './viewer.js';
@@ -55,4 +56,10 @@ export function updateOpenPaths(oldPath: string, newPath: string, moveDraft = tr
         .catch(notifyError);
     }
   }
+  if (moveDraft) {
+    for (const [index, path] of recentFiles.entries()) {
+      if (containsPath(oldPath, path)) recentFiles[index] = newPath + path.slice(oldPath.length);
+    }
+  }
+  refreshSidebar();
 }

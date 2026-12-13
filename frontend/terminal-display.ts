@@ -2,12 +2,14 @@ import type { TerminalCommand } from '../shared/terminal';
 import { decreaseFontButton, fontSizeValue, increaseFontButton } from './dom.js';
 import { WorkbenchPreferences } from './preferences.js';
 import { appearance, desktop, groups } from './state.js';
-import { terminalTabs } from './tabs.js';
+import { focusedTerminal, terminalTabs } from './tabs.js';
 import type { Tab, TerminalTab } from './types.js';
 
 function tabIsVisible(tab: Tab) {
   const group = groups.get(tab.groupId);
-  return Boolean(group && group.activeTabId === tab.id && tab.pane.classList.contains('active'));
+  return Boolean(
+    tab.pane.clientWidth && group && group.activeTabId === tab.id && tab.pane.classList.contains('active')
+  );
 }
 
 export function fitTerminal(terminal: TerminalTab) {
@@ -16,6 +18,8 @@ export function fitTerminal(terminal: TerminalTab) {
   }
   try {
     terminal.fitAddon.fit();
+    if (terminal === focusedTerminal() && terminal.connected)
+      document.getElementById('shellDetails')!.textContent = terminal.term.cols + ' × ' + terminal.term.rows;
     if (terminal.socket && terminal.connected && terminal.socket.readyState === WebSocket.OPEN) {
       terminal.socket.send(
         JSON.stringify({

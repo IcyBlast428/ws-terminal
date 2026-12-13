@@ -1,0 +1,138 @@
+/* Session navigation shares one model with restore actions in empty panes. */
+#sessionList {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 3px;
+}
+.session-empty {
+  padding: 9px 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.session-item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 3px 8px;
+  width: 100%;
+  min-width: 0;
+  height: auto;
+  padding: 9px 10px;
+  background: transparent;
+  border: none;
+  border-radius: 7px;
+  font-size: 13px;
+  line-height: 1.45;
+  text-align: left;
+}
+.session-item:hover { background: var(--panel-strong); }
+.session-item.current { color: var(--accent); background: var(--accent-soft); }
+.session-item::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex-shrink: 0;
+}
+.session-item.waiting::before { background: var(--warning); }
+.tab-item[data-connection="ready"] .tab-glyph { color: var(--accent); }
+.tab-item[data-connection="pending"] .tab-glyph { color: var(--warning); }
+.tab-item[data-connection="offline"] .tab-glyph { color: var(--danger); }
+.session-title, .session-location > span {
+  display: block;
+  min-width: 0;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.session-title { font-weight: 550; }
+.session-action, .session-expiry { font-size: 12px; color: var(--muted); }
+.session-item.waiting .session-action, .session-expiry { color: var(--warning); }
+.session-expiry { flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.session-location {
+  grid-column: 2 / -1;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  font: 12px/1.5 ui-monospace, Consolas, monospace;
+  color: var(--muted);
+  unicode-bidi: plaintext;
+}
+.session-retry { color: var(--warning); }
+.group-placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  overflow: auto;
+  padding: 20px 14px;
+}
+.session-start {
+  margin: auto;
+  width: min(100%, 338px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+  color: var(--text);
+}
+.session-start > svg {
+  box-sizing: content-box;
+  width: 26px;
+  height: 26px;
+  padding: 9px;
+  color: var(--accent);
+  border-radius: 12px;
+  background: var(--accent-soft);
+}
+.session-start h2 {
+  font-size: 19px;
+  margin: 4px 0 0;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.session-start .start-location {
+  color: var(--muted);
+  font: 12px/1.65 ui-monospace, Consolas, monospace;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+.session-start > button:not(.session-item) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  height: 36px;
+  margin-top: 6px;
+}
+.session-start > .session-item {
+  border: 1px solid var(--line);
+  background: var(--panel);
+  flex: none;
+}
+.session-start > .session-item:hover { border-color: var(--accent); }
+.session-start .session-action { font-weight: 550; }
+.session-start .session-location { flex-wrap: wrap; }
+.session-start .session-location > span {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.terminal-notice {
+  position: absolute;
+  z-index: 12;
+  top: 8px;
+  right: 10px;
+  max-width: calc(100% - 20px);
+  padding: 5px 9px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--panel);
+  color: var(--warning);
+  font-size: 12px;
+  pointer-events: none;
+}
+@media (pointer: coarse) {
+  .session-start > button:not(.session-item), .session-manager button { min-height: 44px; }
+}

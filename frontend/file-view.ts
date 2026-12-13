@@ -1,11 +1,10 @@
 import type { DirectoryEntry } from '../shared/filesystem.js';
 import { renderFile } from './document-content.js';
-import { requestFile, saveFile, saveFileAs } from './documents.js';
+import { requestFile, saveFile } from './documents.js';
 import { scheduleDraft } from './drafts.js';
 import { WorkbenchEditor } from './editor.js';
-import { WorkbenchIcons } from './icons.js';
+import { installFileTools } from './file-tools.js';
 import { updateEditorStatus } from './editor-status.js';
-import { showFileDiff, showHistory, showMerge } from './history.js';
 import { activateTab, closeTab, makeTabChrome } from './layout.js';
 import { basename, containsPath, normalizePath } from './paths.js';
 import { showPicker } from './picker.js';
@@ -14,9 +13,8 @@ import { WorkbenchPreview } from './previews.js';
 import { setFileFontSize } from './settings.js';
 import { appearance, changingPaths, desktop, groups, tabs } from './state.js';
 import { focusedGroup } from './tabs.js';
-import { downloadFile } from './transfers.js';
 import type { FileTab } from './types.js';
-import { iconButton, notifyError } from './ui.js';
+import { notifyError } from './ui.js';
 import { refreshPreview, setFileViewer, viewerLabels, viewerOptions } from './viewer.js';
 import { WorkbenchModel } from './workbench-model.js';
 import { scheduleWorkspaceSave } from './workspace.js';
@@ -49,6 +47,7 @@ export function openFile(value: string, viewer = 'auto') {
   toolbar.className = 'file-toolbar';
   const pathEl = document.createElement('span');
   pathEl.className = 'file-path';
+  pathEl.dir = 'ltr';
   pathEl.textContent = filePath;
   pathEl.title = filePath;
   const meta = document.createElement('span');
@@ -56,7 +55,6 @@ export function openFile(value: string, viewer = 'auto') {
   const reload = document.createElement('button');
   reload.type = 'button';
   reload.className = 'icon-button refresh-icon';
-  reload.textContent = '↻';
   reload.title = '重新读取文件';
   reload.setAttribute('aria-label', '重新读取文件');
   const save = document.createElement('button');
@@ -71,14 +69,17 @@ export function openFile(value: string, viewer = 'auto') {
   viewerSelect.className = 'viewer-select';
   for (const value of options) viewerSelect.add(new Option(viewerLabels[value], value));
   viewerSelect.value = initialViewer;
-  toolbar.append(viewerSelect, pathEl, meta, reload, save);
   const editor = WorkbenchEditor.create(filePath, `${basename(filePath)} 文件内容`);
   editor.style.fontSize = `${appearance.fileFontSize}px`;
   const status = document.createElement('div');
   status.className = 'file-status';
+  const feedback = document.createElement('div');
+  feedback.className = 'file-feedback';
   const message = document.createElement('div');
   message.className = 'file-message';
+  message.setAttribute('role', 'status');
   message.hidden = true;
+  feedback.append(message);
   const preview = document.createElement('div');
   preview.className = 'file-preview';
   preview.hidden = true;
@@ -92,8 +93,11 @@ export function openFile(value: string, viewer = 'auto') {
   for (const [value, name] of Object.entries(WorkbenchPreferences.languages)) {
     languageSelect.add(new Option(name, value));
   }
-  editorStatus.append(cursor, languageSelect);
-  pane.append(toolbar, editor, status, message, preview, editorStatus);
+  const health = document.createElement('span');
+  health.className = 'file-health';
+  health.setAttribute('role', 'status');
+  editorStatus.append(health, cursor, meta, languageSelect);
+  pane.append(toolbar, editor, status, feedback, preview, editorStatus);
   group.panes.append(pane);
   const fileTab: FileTab = {
     id,
@@ -112,6 +116,8 @@ export function openFile(value: string, viewer = 'auto') {
     previewEl: preview,
     viewerSelect,
     editorStatus,
+    health,
+    readyActions: [],
     cursorStatus: cursor,
     languageSelect,
     format: WorkbenchModel.parseDocument(''),
@@ -132,6 +138,7 @@ export function openFile(value: string, viewer = 'auto') {
     languageOverride: 'auto',
     previewOnly: kind !== 'text'
   };
+  installFileTools(fileTab, toolbar, feedback);
   tabs.set(id, fileTab);
   makeTabChrome(fileTab);
   editor.addEventListener('editor-change', () => {
@@ -143,9 +150,11 @@ export function openFile(value: string, viewer = 'auto') {
     fileTab.error = '';
     fileTab.message = fileTab.draftBaseVersion
       ? '草稿基于旧版本，请比较合并后保存或另存为'
-      : fileTab.dirty
-        ? '未保存'
-        : '';
+      : fileTab.externalContent
+        ? '磁盘内容已更新，保存前请先比较并合并'
+        : fileTab.dirty
+          ? '未保存'
+          : '';
     renderFile(fileTab);
     scheduleDraft(fileTab);
     if (fileTab.viewer !== 'text') {
@@ -181,22 +190,6 @@ export function openFile(value: string, viewer = 'auto') {
     },
     { passive: false, capture: true }
   );
-  reload.addEventListener('click', () => requestFile(fileTab));
-  save.addEventListener('click', () => saveFile(fileTab));
-  reload.replaceChildren(WorkbenchIcons('refresh'));
-  const compare = iconButton('compare', '对比修改', () => showFileDiff(fileTab));
-  const merge = iconButton('merge', '比较并合并', () => showMerge(fileTab).catch(notifyError));
-  const history = iconButton('history', '历史版本', () =>
-    showHistory(fileTab).catch((error) => {
-      fileTab.error = error.message;
-      renderFile(fileTab);
-    })
-  );
-  const search = iconButton('search', '查找与替换', () => editor.search());
-  const jump = iconButton('right', '跳转行', () => editor.gotoLine());
-  const download = iconButton('download', '下载文件', () => downloadFile(fileTab.path));
-  const saveAs = iconButton('save-as', '另存为', () => saveFileAs(fileTab));
-  reload.before(saveAs, compare, merge, history, search, jump, download);
   preview.addEventListener(
     'wheel',
     (event) => {
@@ -214,9 +207,7 @@ export function openFile(value: string, viewer = 'auto') {
   });
   editor.addEventListener('editor-status', () => updateEditorStatus(fileTab));
   if (fileTab.previewOnly) {
-    for (const button of toolbar.querySelectorAll('button')) {
-      if (button !== reload && button !== download) button.hidden = true;
-    }
+    pane.classList.add('binary-view');
     editorStatus.hidden = true;
   } else {
     editor.configure(appearance.preferences);

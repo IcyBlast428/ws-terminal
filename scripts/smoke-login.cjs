@@ -1,4 +1,5 @@
 'use strict';
+const { openTools }=require('./browser-test-support.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
@@ -64,6 +65,7 @@ async function main() {
     await waitForIdentity(page);
     assert.equal(await page.locator('#loginRain').count(), 0);
     assert.equal(await page.locator('.terminal-pane').count(), 0);
+    await openTools(page);
     await page.getByRole('button', { name: '退出', exact: true }).click();
     await page.waitForURL(url => url.pathname === '/login');
     await page.getByRole('heading', { name: 'WSTerm', exact: true }).waitFor();

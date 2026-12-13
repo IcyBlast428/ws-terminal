@@ -28,6 +28,19 @@ export function serializedContent(fileTab: FileTab) {
   return WorkbenchModel.serializeDocument(fileTab.format, fileTab.editor.value, WorkbenchEditor.diffLines);
 }
 
+export function hasFileConflict(tab: FileTab) {
+  return Boolean(tab.draftBaseVersion || tab.externalContent);
+}
+
+function fileState(tab: FileTab) {
+  if (tab.loading) return '读取中';
+  if (tab.saving) return '保存中';
+  if (tab.pathChanging) return '路径更改中';
+  if (hasFileConflict(tab)) return '版本冲突';
+  if (!tab.version) return '读取失败';
+  return tab.dirty ? '未保存' : '已保存';
+}
+
 export function renderFile(fileTab: FileTab) {
   const busy = fileTab.loading || fileTab.saving || fileTab.pathChanging;
   fileTab.reloadButton.disabled = Boolean(busy);
@@ -46,9 +59,18 @@ export function renderFile(fileTab: FileTab) {
   fileTab.statusEl.className = `file-status${fileTab.error ? ' error' : ''}`;
   fileTab.statusEl.textContent = fileTab.loading ? '正在读取文件' : fileTab.error;
   fileTab.editor.disabled = Boolean(busy);
-  fileTab.saveButton.disabled = busy || !fileTab.dirty;
-  fileTab.saveButton.textContent = fileTab.saving ? '保存中' : '保存';
-  fileTab.saveButton.classList.toggle('dirty', fileTab.dirty);
+  const conflict = hasFileConflict(fileTab);
+  const ready = Boolean(fileTab.version && !busy);
+  fileTab.pane.classList.toggle('has-conflict', conflict);
+  fileTab.pane.classList.toggle('previewing', fileTab.viewer !== 'text');
+  fileTab.pane.classList.toggle('read-failed', Boolean(fileTab.error && !fileTab.version));
+  fileTab.saveButton.disabled = !ready || (!fileTab.dirty && !conflict);
+  fileTab.saveButton.textContent = fileTab.saving ? '保存中' : conflict ? '比较并合并' : '保存';
+  fileTab.saveButton.classList.toggle('dirty', fileTab.dirty || conflict);
+  for (const button of fileTab.readyActions) button.disabled = !ready;
+  const state = fileState(fileTab);
+  if (fileTab.health.textContent !== state) fileTab.health.textContent = state;
+  fileTab.health.classList.toggle('pending', fileTab.dirty || conflict);
   fileTab.selectEl?.classList.toggle('dirty', fileTab.dirty);
   fileTab.metaEl.textContent =
     fileTab.loading || !fileTab.version
@@ -60,10 +82,11 @@ export function renderFile(fileTab: FileTab) {
             : { '\r\n': 'CRLF', '\n': 'LF', '\r': 'CR' }[fileTab.format.lineEnding],
           fileTab.format.bom ? 'UTF-8 BOM' : 'UTF-8'
         ].join(' · ');
-  fileTab.messageEl.hidden = !fileTab.message;
-  fileTab.messageEl.textContent = fileTab.message;
-  fileTab.messageEl.classList.toggle('error', Boolean(fileTab.error));
-  if (fileTab.viewer !== 'text' && (fileTab.loading || (fileTab.error && !fileTab.version)))
+  const message = fileTab.error || fileTab.message;
+  fileTab.messageEl.hidden = !message || !fileTab.version || (fileTab.viewer === 'text' && message === state);
+  if (fileTab.messageEl.textContent !== message) fileTab.messageEl.textContent = message;
+  fileTab.messageEl.classList.toggle('error', Boolean(fileTab.error && !conflict));
+  if (fileTab.viewer !== 'text' && !fileTab.version && (fileTab.loading || fileTab.error))
     fileTab.previewEl.textContent = fileTab.loading ? '正在读取文件' : fileTab.error;
   updateEditorStatus(fileTab);
   byId<HTMLButtonElement>('saveAllButton').disabled =

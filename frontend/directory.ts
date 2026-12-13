@@ -1,9 +1,16 @@
 import { statusOf } from './http.js';
 import type { FileQueries, DirectoryEntry } from '../shared/filesystem.js';
-import { byId, cwdPathEl, directoryTreeEl, pathInput, treeContextMenu, treeFilter } from './dom.js';
+import { byId, cwdPathEl, pathInput, treeContextMenu, treeFilter } from './dom.js';
 import { WorkbenchIcons } from './icons.js';
 import { queryFile } from './filesystem-api.js';
-import { selectEntry, updateSelectionControls } from './selection.js';
+import {
+  clearSelection,
+  selectEntry,
+  selectingByClick,
+  setupSelection,
+  updateSelectionControls
+} from './selection.js';
+import { replaceTree, setupTreeNavigation } from './explorer-navigation.js';
 import { basename, dirname, normalizePath } from './paths.js';
 import {
   authState,
@@ -24,6 +31,62 @@ let openFile: (path: string) => void;
 
 export function onFileSelected(handler: (path: string) => void) {
   openFile = handler;
+}
+
+export function editDirectoryPath() {
+  byId('breadcrumbs').hidden = true;
+  byId('pathForm').hidden = false;
+  pathInput.value = explorer.currentCwd;
+  pathInput.focus();
+  pathInput.select();
+}
+
+function finishPathEditing() {
+  byId('pathForm').hidden = true;
+  byId('breadcrumbs').hidden = false;
+  pathInput.value = explorer.currentCwd;
+  pathInput.setCustomValidity('');
+  clearTimeout(explorer.completionTimer);
+  explorer.completionRequest++;
+  byId('pathSuggestions').replaceChildren();
+}
+
+export function setupExplorer() {
+  setupTreeNavigation(toggleDirectory, hideTreeContextMenu);
+  setupSelection();
+  const cancel = () => {
+    finishPathEditing();
+    byId('editPathButton').focus();
+  };
+  byId('cancelPathButton').addEventListener('click', cancel);
+  byId('clearClipboardButton').addEventListener('click', () => {
+    explorer.fileClipboard = null;
+    renderDirectoryTree();
+    byId('multiSelectButton').focus();
+  });
+  pathInput.addEventListener('input', () =>
+    pathInput.setCustomValidity(pathInput.value.startsWith('/') ? '' : '请输入以 / 开头的绝对路径')
+  );
+  pathInput.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || event.isComposing) return;
+    event.preventDefault();
+    event.stopPropagation();
+    cancel();
+  });
+  byId('treeSearchMode').addEventListener('change', () => {
+    const remote = byId<HTMLSelectElement>('treeSearchMode').value === 'remote';
+    treeFilter.placeholder = remote ? '搜索名称' : '筛选名称';
+    treeFilter.focus();
+  });
+}
+
+function toggleDirectory(path: string) {
+  if (expandedDirectories.has(path)) expandedDirectories.delete(path);
+  else {
+    expandedDirectories.add(path);
+    loadDirectory(path);
+  }
+  renderDirectoryTree();
 }
 
 export function clearPendingDirectoryRequests() {
@@ -214,8 +277,7 @@ function makeTreeNode(entry: DirectoryEntry, depth: number) {
   const checkbox = document.createElement('input');
   checkbox.type = 'checkbox';
   checkbox.className = 'tree-select';
-  checkbox.checked = selectedEntries.has(entry.path);
-  checkbox.disabled = entry.path === '/' || explorer.batchBusy;
+  checkbox.tabIndex = -1;
   checkbox.setAttribute('aria-label', `选择 ${entry.name}`);
   checkbox.addEventListener('click', (event) => {
     event.stopPropagation();
@@ -226,11 +288,15 @@ function makeTreeNode(entry: DirectoryEntry, depth: number) {
   main.className = 'tree-main';
   main.title = entry.path;
   main.setAttribute('role', 'treeitem');
+  main.setAttribute('aria-level', String(depth + 1));
+  main.setAttribute('aria-keyshortcuts', 'Shift+F10');
+  main.tabIndex = -1;
   if (isDirectory) {
     main.setAttribute('aria-expanded', String(isExpanded));
   }
   const chevron = document.createElement('span');
   chevron.className = 'tree-chevron';
+  chevron.setAttribute('aria-hidden', 'true');
   if (isDirectory) chevron.append(WorkbenchIcons(isExpanded ? 'down' : 'right'));
   chevron.title = isDirectory ? (isExpanded ? '折叠目录' : '展开目录') : '';
   const icon = document.createElement('span');
@@ -240,13 +306,14 @@ function makeTreeNode(entry: DirectoryEntry, depth: number) {
   icon.setAttribute('aria-hidden', 'true');
   const name = document.createElement('span');
   name.className = 'tree-name';
-  name.textContent = entry.name;
+  name.textContent = depth === 0 ? basename(entry.name) : entry.name;
+  main.setAttribute('aria-label', entry.name);
   main.append(chevron, icon, name);
   const size = document.createElement('span');
   size.className = 'tree-size';
   size.textContent =
     entry.type === 'directory'
-      ? '目录'
+      ? ''
       : entry.type === 'file'
         ? Number.isFinite(entry.size)
           ? formatBytes(entry.size)
@@ -258,35 +325,35 @@ function makeTreeNode(entry: DirectoryEntry, depth: number) {
   const action = document.createElement('button');
   action.type = 'button';
   action.className = 'tree-action';
+  action.tabIndex = -1;
+  action.setAttribute('aria-haspopup', 'menu');
   action.append(WorkbenchIcons('more'));
   action.title = `${entry.name} 操作`;
   action.setAttribute('aria-label', `${entry.name} 操作`);
   row.append(checkbox, main, size, action);
   item.append(row);
   main.addEventListener('click', (event) => {
-    if (event.ctrlKey || event.metaKey || event.shiftKey) {
+    // Expanding from the chevron leaves the working directory and selection
+    // unchanged, including entries hidden by folding a selected branch.
+    if (isDirectory && (event.target as Element).closest('.tree-chevron')) {
+      toggleDirectory(entry.path);
+      return;
+    }
+    if (selectingByClick(event) && entry.path !== explorer.treeRoot) {
       selectEntry(entry.path, event, true);
       return;
     }
-    selectedEntries.clear();
+    clearSelection();
     explorer.selectionAnchor = entry.path;
-    updateSelectionControls();
     if (!isDirectory) {
       openFile(entry.path);
       return;
     }
     explorer.currentCwd = entry.path;
-    pathInput.value = entry.path;
-    renderBreadcrumbs();
+    finishPathEditing();
     cwdPathEl.textContent = entry.path;
     cwdPathEl.title = entry.path;
-    if (expandedDirectories.has(entry.path)) {
-      expandedDirectories.delete(entry.path);
-    } else {
-      expandedDirectories.add(entry.path);
-      loadDirectory(entry.path);
-    }
-    renderDirectoryTree();
+    toggleDirectory(entry.path);
   });
   action.addEventListener('click', (event) => {
     event.stopPropagation();
@@ -322,14 +389,20 @@ function makeTreeNode(entry: DirectoryEntry, depth: number) {
       )) {
         children.append(makeTreeNode(child, depth + 1));
       }
+      if (!children.childElementCount && !listing.truncated && depth === 0) {
+        const empty = document.createElement('li');
+        empty.className = 'tree-empty';
+        empty.textContent = filter || listing.query ? '没有匹配的条目' : '此目录没有可见条目';
+        children.append(empty);
+      }
       if (listing.truncated) {
         const limit = document.createElement('li');
         limit.className = 'tree-limit';
-        limit.append(
-          actionButton(`加载更多（${listing.entries.length} / ${listing.total}）`, () =>
-            loadDirectory(entry.path, false, true)
-          )
+        const more = actionButton(`加载更多（${listing.entries.length} / ${listing.total}）`, () =>
+          loadDirectory(entry.path, false, true)
         );
+        more.tabIndex = -1;
+        limit.append(more);
         children.append(limit);
       }
       item.append(children);
@@ -339,12 +412,13 @@ function makeTreeNode(entry: DirectoryEntry, depth: number) {
 }
 
 export function renderDirectoryTree() {
-  directoryTreeEl.replaceChildren();
   const tree = document.createElement('ul');
   tree.className = 'tree-list';
   tree.setAttribute('role', 'tree');
+  tree.setAttribute('aria-label', '服务器文件');
+  tree.setAttribute('aria-multiselectable', 'true');
   tree.append(makeTreeNode({ name: explorer.treeRoot, path: explorer.treeRoot, type: 'directory' }, 0));
-  directoryTreeEl.append(tree);
+  replaceTree(tree);
   const listing = directoryCache.get(explorer.currentCwd);
   byId('treeSummary').textContent =
     listing && !listing.error
@@ -364,6 +438,8 @@ function showTreeContextMenu(entry: DirectoryEntry, x: number, y: number) {
       (action === 'download' && entry.type === 'directory') ||
       (action === 'history' && entry.type !== 'file') ||
       ((action === 'bookmark' || action === 'size') && entry.type !== 'directory');
+    if (action === 'bookmark')
+      button.lastChild!.textContent = explorer.bookmarkPaths.includes(entry.path) ? '取消收藏' : '收藏目录';
     if (action === 'open-as') button.hidden = entry.type === 'directory';
     if (['copy', 'cut', 'duplicate'].includes(action) && entry.path === '/') button.hidden = true;
     if (action === 'paste') {
@@ -372,10 +448,14 @@ function showTreeContextMenu(entry: DirectoryEntry, x: number, y: number) {
     }
   }
   treeContextMenu.hidden = false;
+  treeContextMenu.scrollTop = 0;
   const width = treeContextMenu.offsetWidth;
   const height = treeContextMenu.offsetHeight;
   treeContextMenu.style.left = `${Math.max(4, Math.min(x, window.innerWidth - width - 4))}px`;
   treeContextMenu.style.top = `${Math.max(4, Math.min(y, window.innerHeight - height - 4))}px`;
+  treeContextMenu
+    .querySelector<HTMLButtonElement>('button:not([hidden]):not(:disabled)')
+    ?.focus({ preventScroll: true });
 }
 
 export function hideTreeContextMenu() {
@@ -386,11 +466,10 @@ export function hideTreeContextMenu() {
 export function navigateDirectory(value: string) {
   const target = normalizePath(value);
   if (!target || !authState.authenticated) return;
-  selectedEntries.clear();
-  explorer.selectionAnchor = null;
+  clearSelection();
   explorer.treeRoot = target;
   explorer.currentCwd = target;
-  pathInput.value = target;
+  finishPathEditing();
   cwdPathEl.textContent = target;
   cwdPathEl.title = target;
   treeFilter.value = '';
@@ -406,7 +485,9 @@ export function renderBookmarks() {
     const button = document.createElement('button');
     button.type = 'button';
     button.title = value;
-    button.append(WorkbenchIcons('star'), document.createTextNode(basename(value)));
+    const label = document.createElement('span');
+    label.textContent = basename(value);
+    button.append(WorkbenchIcons('star'), label);
     button.addEventListener('click', () => navigateDirectory(value));
     container.append(button);
   }
@@ -449,16 +530,23 @@ function renderBreadcrumbs() {
     button.title = item.path;
     button.setAttribute('aria-label', `打开目录 ${item.path}`);
     button.disabled = !authState.authenticated;
-    if (item.path === explorer.currentCwd) button.setAttribute('aria-current', 'location');
-    button.addEventListener('click', () => navigateDirectory(item.path));
+    if (item.path === explorer.currentCwd) {
+      button.setAttribute('aria-current', 'location');
+      button.setAttribute('aria-label', `编辑目录路径 ${item.path}`);
+      button.addEventListener('click', editDirectoryPath);
+    } else button.addEventListener('click', () => navigateDirectory(item.path));
     parts.append(button);
   }
+  const edit = iconButton('rename', '编辑目录路径', editDirectoryPath);
+  edit.id = 'editPathButton';
   container.append(
+    edit,
     iconButton('copy', '复制当前目录路径', () => copyText(explorer.currentCwd)),
     iconButton('terminal', '在当前目录新建终端', () =>
       createTerminal(focusedGroup(), null, explorer.currentCwd)
     )
   );
+  parts.scrollLeft = parts.scrollWidth;
 }
 
 export async function completePath() {

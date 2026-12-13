@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const { chromium, baseURL, token, outputFolder, browserOptions, waitForIdentity } = require('./browser-test-support.cjs');
+const { chromium, baseURL, token, outputFolder, browserOptions, waitForIdentity, navigateFiles, openTools } = require('./browser-test-support.cjs');
 
 async function main() {
   await fs.mkdir(outputFolder, { recursive: true });
@@ -27,8 +27,7 @@ async function main() {
   const write = async content => { const current = await read(); return json('/api/filesystem/write', { method: 'POST', data: { path: file, content, expectedVersion: current.version } }); };
   const editor = () => page.locator('.file-pane.active > .file-editor .cm-content');
   const navigate = async () => {
-    await page.getByLabel('目录路径', { exact: true }).fill(fixture);
-    await page.getByRole('button', { name: '跳转目录', exact: true }).click();
+    await navigateFiles(page, fixture);
     await page.getByRole('treeitem', { name: 'note.conf', exact: true }).waitFor();
   };
   const paste = text => page.evaluate(text => {
@@ -44,16 +43,21 @@ async function main() {
     await mutate('create-directory', '/tmp', path.posix.basename(fixture));
     await mutate('create-file', fixture, 'note.conf'); created.add(file); await write('note=original\n');
 
-    await page.getByRole('button', { name: '新建终端', exact: true }).click();
-    await page.waitForFunction(() => document.querySelector('#meta').textContent.includes('/bin/bash'));
+    await page.getByRole('button', { name: '在此分屏新建终端', exact: true }).click();
+    await page.locator('.tab-item[data-connection="ready"]').waitFor();
     const original = (await json('/api/terminals')).sessions[0];
     await page.reload(); await waitForIdentity(page);
     assert.equal(await page.locator('.terminal-pane').count(), 0);
-    await page.getByRole('button', { name: '终端会话', exact: true }).click();
-    await page.getByRole('button', { name: '恢复终端', exact: true }).waitFor();
-    assert.ok((await page.locator('.utility-row').textContent()).includes('剩余'));
-    await page.getByRole('button', { name: '恢复终端', exact: true }).click();
-    await page.waitForFunction(() => document.querySelector('#meta').textContent.includes('/bin/bash'));
+    const dialogButton = name => page.locator('#utilityDialog').getByRole('button', { name, exact: true });
+    const placeholder = page.locator('.group-placeholder:visible');
+    await placeholder.getByText(/剩余/).first().waitFor();
+    assert.ok((await placeholder.textContent()).includes(String(original.pid)));
+    await page.screenshot({ path: path.join(outputFolder, 'workbench-1.6-restore-desktop.png') });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.screenshot({ path: path.join(outputFolder, 'workbench-1.6-restore-mobile.png') });
+    await placeholder.getByRole('button', { name: /恢复终端/ }).first().click();
+    await page.locator('.tab-item[data-connection="ready"]').waitFor();
+    await page.setViewportSize({ width: 1440, height: 900 });
     const restored = (await json('/api/terminals')).sessions[0]; assert.equal(restored.id, original.id); assert.equal(restored.pid, original.pid);
     assert.equal(await page.getByRole('button', { name: '断开', exact: true }).count(), 0);
 
@@ -63,15 +67,68 @@ async function main() {
     await page.getByRole('button', { name: '取消', exact: true }).click();
     assert.equal((await context.request.get(`${baseURL}/api/filesystem/stat?path=${encodeURIComponent(fixture + '/paste-proof')}`)).status(), 404);
     await paste(command); await page.getByRole('button', { name: '确认粘贴', exact: true }).click();
-    await page.waitForFunction(() => window.qaInputs.some(value => value.includes('paste-proof')), { timeout: 5000 });
+    await page.waitForFunction(() => window.qaInputs.some(value => value.includes('paste-proof')), null, { timeout: 5000 });
     await page.locator('.xterm-helper-textarea').press('Enter');
     await page.waitForFunction(() => document.querySelector('.xterm-screen').textContent.includes('WF_PASTED'));
     created.add(fixture + '/paste-proof');
-    await page.getByRole('button', { name: '结束终端', exact: true }).click();
+    await page.locator('.tab-item.active .tab-select').dblclick();
+    await page.getByRole('textbox', { name: '终端名称', exact: true }).fill('发布日志');
+    await dialogButton('确认').click();
+    const locate = page.locator('#sessionList').getByRole('button', { name: /定位终端 发布日志/ });
+    await locate.click();
+    await page.screenshot({ path: path.join(outputFolder, 'workbench-1.6-session-desktop.png') });
+    assert.equal((await json('/api/terminals')).sessions.length, 1);
+    const closeTerminal = () => page.locator('.tab-item.active .tab-close').click();
+    await closeTerminal();
+    await dialogButton('取消').click();
+    assert.ok((await json('/api/terminals')).sessions[0].attached);
+    await closeTerminal();
+    await dialogButton('暂时断开').click();
+    await page.locator('.terminal-pane').waitFor({ state: 'detached' });
+    await page.waitForFunction(async () => {
+      const { sessions } = await (await fetch('/api/terminals')).json();
+      return sessions.length === 1 && !sessions[0].attached && sessions[0].reconnectExpiresAt;
+    });
+    await placeholder.getByRole('button', { name: /恢复终端 发布日志/ }).waitFor();
+    const singleSlot = (await json('/api/session')).maxSessions === 1;
+    if (singleSlot) {
+      await placeholder.getByRole('button', { name: '在此分屏新建终端' }).click();
+      await page.locator('#notifications').getByText(/终端数量已达上限/).waitFor();
+      assert.equal(await page.locator('.terminal-pane').count(), 0);
+      assert.equal((await json('/api/terminals')).sessions[0].pid, original.pid);
+    }
+    // Signing out also revokes detached sessions. Cancel must preserve them.
+    await openTools(page);
+    await page.locator('#logoutButton').click();
+    await dialogButton('确认退出').waitFor();
+    const affected = await page.locator('#utilityBody').textContent();
+    assert.ok(affected.includes(String(original.pid)) && affected.includes('发布日志'));
+    await dialogButton('取消').click();
+    await page.getByRole('button', { name: '终端会话', exact: true }).click();
+    await dialogButton('恢复终端').waitFor();
+    assert.ok((await page.locator('#utilityBody').textContent()).includes('剩余'));
+    await dialogButton('恢复终端').click();
+    await page.waitForFunction(() => document.querySelector('.tab-item[data-connection="ready"]'));
+    assert.equal((await json('/api/terminals')).sessions[0].pid, original.pid);
+    assert.equal(await page.locator('.tab-item.active .tab-select').textContent(), '发布日志');
+    await closeTerminal();
+    await dialogButton('结束进程').click();
+    await dialogButton('确认结束').click();
     await page.waitForFunction(() => !document.querySelector('.terminal-pane'));
     assert.equal((await json('/api/terminals')).sessions.length, 0);
+    if (singleSlot) {
+      // Opening immediately after releasing the slot must work even with an old sidebar snapshot.
+      await page.locator('.new-terminal-button').click();
+      await page.locator('.tab-item[data-connection="ready"]').waitFor();
+      assert.notEqual((await json('/api/terminals')).sessions[0].id, original.id);
+      await closeTerminal();
+      await dialogButton('结束进程').click();
+      await dialogButton('确认结束').click();
+      await page.locator('.terminal-pane').waitFor({ state: 'detached' });
+    }
 
     await navigate(); await page.getByRole('treeitem', { name: 'note.conf', exact: true }).click(); await editor().waitFor();
+    await openTools(page);
     await page.getByRole('button', { name: '短期草稿', exact: true }).click();
     await page.getByRole('checkbox', { name: '加密草稿自动备份' }).check();
     await page.getByRole('button', { name: '关闭窗口', exact: true }).click();
@@ -81,6 +138,11 @@ async function main() {
     await page.reload(); await page.getByRole('button', { name: '恢复草稿', exact: true }).waitFor();
     assert.equal((await editor().textContent()).includes(secret), false);
     await page.getByRole('button', { name: '恢复草稿', exact: true }).click(); assert.ok((await editor().textContent()).includes(secret));
+    await openTools(page);
+    await page.locator('#logoutButton').click();
+    await dialogButton('确认退出').waitFor();
+    assert.ok((await page.locator('#utilityBody').textContent()).includes(file));
+    await dialogButton('取消').click();
     await page.getByRole('button', { name: '关闭 note.conf', exact: true }).click();
     await page.getByRole('button', { name: '取消', exact: true }).click(); assert.ok((await editor().textContent()).includes(secret));
     await page.getByRole('button', { name: '关闭 note.conf', exact: true }).click();

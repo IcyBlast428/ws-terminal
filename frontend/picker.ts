@@ -6,6 +6,7 @@ export function showPicker(title: string, items: PickerItem[]) {
   openUtility(title);
   const search = document.createElement('input');
   search.type = 'search';
+  search.placeholder = title === '命令面板' ? '搜索命令、标签与当前目录已加载的文件' : '搜索' + title;
   search.className = 'picker-search';
   search.setAttribute('aria-label', `搜索${title}`);
   search.setAttribute('role', 'combobox');
@@ -62,6 +63,7 @@ export function showPicker(title: string, items: PickerItem[]) {
     render();
   });
   search.addEventListener('keydown', (event) => {
+    if (event.isComposing) return;
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
       index += event.key === 'ArrowDown' ? 1 : -1;

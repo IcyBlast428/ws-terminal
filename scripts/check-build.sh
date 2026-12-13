@@ -3,7 +3,7 @@ set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 for asset in server/build/index.js server/build/directory-worker.js server/build/assets.json public/index.html public/login.html \
-    public/assets/{app,auth}.bundle.js node_modules/@xterm/xterm/css/xterm.css \
+    public/assets/{app,shell,explorer,editor-tools,sessions,workbench-extra}.css public/assets/{app,auth}.bundle.js node_modules/@xterm/xterm/css/xterm.css \
     public/assets/pdf/{pdf,pdf.worker}.mjs public/assets/THIRD-PARTY-NOTICES.txt; do
   if [[ ! -s "$asset" ]]; then
     echo "Missing build output: $asset. Run npm ci and npm run build on the build machine, or extract a complete offline bundle." >&2

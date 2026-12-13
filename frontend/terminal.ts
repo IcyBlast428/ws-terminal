@@ -1,26 +1,27 @@
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
 import type { TerminalCommand, TerminalEvent } from '../shared/terminal';
-import { utilityBody, utilityDialog } from './dom.js';
-import { api, requestLogin, statusOf } from './http.js';
-import { activateTab, closeTab, createGroup, makeTabChrome, updateControls } from './layout.js';
+import { utilityBody } from './dom.js';
+import { requestLogin, statusOf } from './http.js';
+import { activateTab, createGroup, makeTabChrome, updateControls } from './layout.js';
 import { normalizePath } from './paths.js';
 import { appearance, authState, desktop, groups, tabs } from './state.js';
-import { focusedGroup, focusedTab, focusedTerminal, terminalTabs } from './tabs.js';
-import { endTerminalSession, terminalUrl } from './terminal-api.js';
+import { focusedGroup, focusedTab, focusedTerminal, occupiedTerminalCount } from './tabs.js';
+import { listTerminalSessions, terminalUrl } from './terminal-api.js';
+import { clearModifier, consumeModifier } from './terminal-keys.js';
+import {
+  closeTerminalView,
+  initializeSessionViews,
+  inventoryAtLimit,
+  refreshSessionViews,
+  sessionTitle,
+  updateSessionViews
+} from './session-views.js';
+export { confirmTerminalClose, showSessions, updateSessionViews } from './session-views.js';
 import { fitTerminal, setTerminalFontSize } from './terminal-display.js';
 import { terminalTheme } from './theme.js';
 import type { SessionInfo, TerminalTab } from './types.js';
-import {
-  actionButton,
-  choose,
-  copyText,
-  inputAction,
-  notifyError,
-  openUtility,
-  setStatus,
-  utilityChoice
-} from './ui.js';
+import { copyText, inputAction, notifyError, openUtility, setStatus, utilityChoice } from './ui.js';
 import { WorkbenchModel } from './workbench-model.js';
 
 function createTerminalInstance() {
@@ -34,36 +35,27 @@ function createTerminalInstance() {
     lineHeight: 1.15,
     scrollback: appearance.preferences.scrollback,
     tabStopWidth: 4,
-    theme: {
-      background: '#101216',
-      foreground: '#e7edf4',
-      cursor: '#63d7aa',
-      selectionBackground: '#334155',
-      black: '#0f172a',
-      red: '#fb7185',
-      green: '#6ee7b7',
-      yellow: '#facc15',
-      blue: '#93c5fd',
-      magenta: '#c4b5fd',
-      cyan: '#67e8f9',
-      white: '#e5e7eb',
-      brightBlack: '#64748b',
-      brightRed: '#fda4af',
-      brightGreen: '#86efac',
-      brightYellow: '#fde68a',
-      brightBlue: '#bfdbfe',
-      brightMagenta: '#ddd6fe',
-      brightCyan: '#a5f3fc',
-      brightWhite: '#f8fafc'
-    }
+    disableStdin: true,
+    theme: terminalTheme()
   });
   term.loadAddon(fitAddon);
-  term.options.theme = terminalTheme();
   return { term, fitAddon };
 }
 
-function closeTerminalView(terminal: TerminalTab) {
-  closeTab(terminal.id, true, { endTerminal: false });
+export function setupSessionViews() {
+  initializeSessionViews({ create: createTerminal, reconnect: openTerminalSocket });
+}
+
+// A successful WebSocket handshake is not a PTY attachment. Suppress input
+// until ready confirms the session and attachment version for this socket.
+function setConnection(terminal: TerminalTab, state: 'ready' | 'pending' | 'offline', label: string) {
+  terminal.connected = state === 'ready';
+  terminal.term.options.disableStdin = !terminal.connected;
+  terminal.tabEl.dataset.connection = state;
+  const notice = terminal.pane.querySelector<HTMLElement>('.terminal-notice')!;
+  notice.hidden = terminal.connected;
+  notice.textContent = label;
+  terminal.selectEl.title = terminal.title + ' · ' + label;
 }
 
 export function createTerminal(
@@ -71,10 +63,13 @@ export function createTerminal(
   resume: SessionInfo | null = null,
   startCwd: string | null = null
 ) {
-  if (!authState.authenticated || terminalTabs().length >= authState.config.maxSessions) {
-    if (!authState.authenticated) {
-      requestLogin();
-    }
+  if (!authState.authenticated) {
+    requestLogin();
+    return null;
+  }
+  // Resuming an existing PTY never consumes a new slot.
+  if (!resume && occupiedTerminalCount() >= authState.config.maxSessions) {
+    notifyError(new Error(sessionLimitMessage));
     return null;
   }
   group = group || groups.values().next().value || createGroup();
@@ -86,13 +81,16 @@ export function createTerminal(
   pane.setAttribute('role', 'tabpanel');
   const host = document.createElement('div');
   host.className = 'terminal-host';
-  pane.append(host);
+  const notice = document.createElement('div');
+  notice.className = 'terminal-notice';
+  notice.setAttribute('role', 'status');
+  pane.append(host, notice);
   group.panes.append(pane);
   const terminal: TerminalTab = {
     id,
     groupId: group.id,
     type: 'terminal',
-    title: `Terminal ${number}`,
+    title: (resume && sessionTitle(resume.id)) || `Terminal ${number}`,
     pane,
     host,
     term,
@@ -124,6 +122,7 @@ export function createTerminal(
     }
     return true;
   });
+  host.addEventListener('compositionstart', () => clearModifier(terminal), true);
   host.addEventListener(
     'paste',
     (event) => {
@@ -167,6 +166,7 @@ export function createTerminal(
   terminal.resizeObserver.observe(host);
   term.onData((data) => {
     if (terminal.socket && terminal.connected && terminal.socket.readyState === WebSocket.OPEN) {
+      data = consumeModifier(terminal, data);
       // xterm may have added bracketed-paste escape sequences to the clipboard text.
       if (new TextEncoder().encode(data).length > (authState.config.maxInputBytes || 65536)) {
         notifyError(new Error('输入超过终端单次限制，未发送，请分段粘贴'));
@@ -180,45 +180,58 @@ export function createTerminal(
   return terminal;
 }
 
-export function openTerminalSocket(terminal: TerminalTab) {
-  if (!terminal || terminal.closed || terminal.socket) {
-    return;
+const sessionLimitMessage = '终端数量已达上限，请恢复已有会话或结束闲置进程后再新建';
+const checkingCapacity = new WeakSet<TerminalTab>();
+
+async function rejectIfFull(terminal: TerminalTab) {
+  const current = await listTerminalSessions().catch(() => null);
+  if (terminal.closed || terminal.socket) return true;
+  if (authState.loggingOut || !authState.authenticated) {
+    setConnection(terminal, 'offline', '尚未连接');
+    updateControls();
+    return true;
+  }
+  if (!current || current.length < authState.config.maxSessions) return false;
+  closeTerminalView(terminal);
+  notifyError(new Error(sessionLimitMessage));
+  return true;
+}
+
+export async function openTerminalSocket(terminal: TerminalTab) {
+  if (!terminal || terminal.closed || terminal.socket || checkingCapacity.has(terminal)) return;
+  // A detached PTY still counts. Recheck before rejecting: another page may
+  // have released the slot since the sidebar was last refreshed.
+  if (!terminal.sessionId && inventoryAtLimit()) {
+    checkingCapacity.add(terminal);
+    setConnection(terminal, 'pending', '正在核对终端数量 · 只读');
+    updateControls();
+    try {
+      if (await rejectIfFull(terminal)) return;
+    } finally {
+      checkingCapacity.delete(terminal);
+    }
   }
   fitTerminal(terminal);
   clearTimeout(terminal.reconnectTimer);
   const socket = new WebSocket(terminalUrl(terminal.term, terminal));
   terminal.socket = socket;
-  if (focusedTab()?.id === terminal.id) {
-    setStatus('pending', 'Terminal 连接中');
-  }
+  const label = terminal.sessionId ? '正在恢复终端 · 只读' : '正在连接 · 只读';
+  setConnection(terminal, 'pending', label);
+  if (focusedTab()?.id === terminal.id) setStatus('pending', label);
   updateControls();
   socket.addEventListener('open', () => {
-    if (terminal.closed) {
-      try {
-        socket.send(JSON.stringify({ type: 'close' } satisfies TerminalCommand));
-      } catch {
-        socket.close(1000, 'terminal tab closed');
-      }
-      return;
-    }
-    terminal.connected = true;
-    if (focusedTab()?.id === terminal.id) {
-      setStatus('ready', 'Terminal 已连接');
-    }
-    updateControls();
-    requestAnimationFrame(() => fitTerminal(terminal));
+    // A pending takeover has no authority to send an explicit close.
+    if (terminal.closed || terminal.socket !== socket) socket.close();
   });
   socket.addEventListener('message', (event) => {
     if (!terminal.closed && event.target === terminal.socket) handleTerminalMessage(terminal, event);
   });
   socket.addEventListener('close', async (event) => {
     if (socket !== terminal.socket) return;
-    terminal.connected = false;
     terminal.socket = null;
+    if (terminal.closed) return;
+    setConnection(terminal, 'offline', '连接中断 · 只读');
     terminal.processExited = terminal.processExited || event.reason === 'process exited';
-    if (terminal.closed) {
-      return;
-    }
     if (terminal.processExited) {
       closeTerminalView(terminal);
       return;
@@ -231,6 +244,8 @@ export function openTerminalSocket(terminal: TerminalTab) {
       event.reason === 'maximum duration'
     ) {
       closeTerminalView(terminal);
+      if (event.reason === 'session attached elsewhere')
+        notifyError(new Error(`${terminal.title} 已由其他页面接管，进程仍在运行`));
       return;
     }
     if (terminal.sessionId && authState.authenticated && !authState.loggingOut) {
@@ -244,17 +259,17 @@ export function openTerminalSocket(terminal: TerminalTab) {
         authState.authenticated = false;
       }
     }
-    if (focusedTab()?.id === terminal.id) {
-      setStatus(
-        authState.authenticated ? 'offline' : 'pending',
-        authState.authenticated ? 'Terminal 已断开' : '需要访问令牌'
-      );
-    }
+    if (terminal.closed || terminal.socket) return;
+    // A concurrent creation may have filled the last slot after the list request.
+    if (!terminal.sessionId && authState.authenticated && (await rejectIfFull(terminal))) return;
+    const label = authState.authenticated ? '连接失败，请重试' : '需要重新登录';
+    setConnection(terminal, 'offline', label);
+    if (focusedTab()?.id === terminal.id) setStatus(authState.authenticated ? 'offline' : 'pending', label);
     updateControls();
   });
   socket.addEventListener('error', () => {
-    if (focusedTab()?.id === terminal.id) {
-      setStatus('offline', 'Terminal 连接错误');
+    if (!terminal.closed && terminal.socket === socket && focusedTab()?.id === terminal.id) {
+      setStatus('offline', '终端连接错误');
     }
   });
 }
@@ -286,17 +301,22 @@ function handleTerminalMessage(terminal: TerminalTab, event: MessageEvent<string
     terminal.sessionId = message.id;
     terminal.attachmentVersion = message.attachmentVersion;
     terminal.hasAttached = true;
+    setConnection(terminal, 'ready', '已连接');
+    requestAnimationFrame(() => fitTerminal(terminal));
     terminal.reconnectStartedAt = null;
     terminal.reconnectAttempts = 0;
     terminal.shell = message.shell || '';
     terminal.cwd = normalizePath(message.cwd);
+    updateControls();
+    refreshSessionViews();
     if (focusedTab()?.id === terminal.id) {
       setStatus('ready', `${terminal.shell || 'shell'} · ${terminal.cwd}`);
     }
     return;
   }
-  if (message.type === 'cwd') {
+  if (message.type === 'cwd' && terminal.connected) {
     terminal.cwd = normalizePath(message.path);
+    updateSessionViews();
     if (focusedTab()?.id === terminal.id) {
       setStatus('ready', `${terminal.shell || 'shell'} · ${terminal.cwd}`);
     }
@@ -313,23 +333,26 @@ function scheduleReconnect(terminal: TerminalTab) {
   terminal.reconnectStartedAt ||= Date.now();
   if (Date.now() - terminal.reconnectStartedAt > (authState.config.reconnectGraceSeconds || 300) * 1000) {
     closeTerminalView(terminal);
-    setStatus('offline', '终端恢复期限已过');
+    notifyError(new Error(`${terminal.title} 恢复期限已过`));
     return;
   }
+  setConnection(terminal, 'pending', '连接中断，正在重连 · 只读');
+  updateControls();
   if (focusedTab()?.id === terminal.id) setStatus('pending', '连接中断，正在恢复终端');
   const delay = Math.min(10000, 500 * 2 ** Math.min(terminal.reconnectAttempts++, 5));
   terminal.reconnectTimer = window.setTimeout(async () => {
     try {
-      const result = await api('/api/terminals');
+      const result = await listTerminalSessions();
       if (terminal.closed || terminal.socket || authState.loggingOut) return;
-      const current = result.sessions.find((session) => session.id === terminal.sessionId);
+      const current = result.find((session) => session.id === terminal.sessionId);
       if (!current || current.attachmentVersion !== terminal.attachmentVersion) {
         closeTerminalView(terminal);
-        setStatus('offline', current ? '终端已由其他页面接管' : '原终端已结束');
+        notifyError(new Error(terminal.title + (current ? ' 已由其他页面接管' : ' 已结束')));
         return;
       }
       openTerminalSocket(terminal);
     } catch (error) {
+      if (terminal.closed || terminal.socket || authState.loggingOut) return;
       if (statusOf(error) === 401) {
         authState.authenticated = false;
         updateControls();
@@ -340,12 +363,13 @@ function scheduleReconnect(terminal: TerminalTab) {
 }
 
 async function approvePaste(terminal: TerminalTab, text: string) {
+  clearModifier(terminal);
   if (!text) return;
   if (terminal.closed || !terminal.connected) throw new Error('目标终端未连接，未发送粘贴内容');
   if (new TextEncoder().encode(text).length > (authState.config.maxInputBytes || 65536))
     throw new Error('粘贴内容超过终端单次输入限制');
   if (WorkbenchModel.needsPasteApproval(text)) {
-    const originalSession = terminal.sessionId;
+    const originalSocket = terminal.socket;
     openUtility('确认粘贴到终端');
     const target = document.createElement('p');
     target.textContent = `${authState.config.node?.name || location.hostname} · ${authState.config.node?.user || ''} · ${terminal.cwd} · ${terminal.title}`;
@@ -359,78 +383,13 @@ async function approvePaste(terminal: TerminalTab, text: string) {
       { label: '取消', value: false },
       { label: '确认粘贴', value: true }
     ]);
-    if (!accepted || terminal.sessionId !== originalSession) return;
+    if (!accepted) return;
+    if (terminal.socket !== originalSocket) throw new Error('连接已变化，请重新确认粘贴内容');
   }
   if (terminal.closed || !terminal.connected || terminal.socket?.readyState !== WebSocket.OPEN)
     throw new Error('目标终端已断开，未发送粘贴内容');
   terminal.term.paste(text);
   terminal.term.focus();
-}
-
-export async function showSessions() {
-  const result = await api('/api/terminals');
-  openUtility(`终端会话 · ${result.sessions.length} / ${authState.config.maxSessions}`);
-  if (!result.sessions.length) utilityBody.textContent = '暂无终端会话';
-  for (const session of result.sessions) {
-    const row = document.createElement('div');
-    row.className = 'utility-row';
-    const label = document.createElement('span');
-    const remaining = () =>
-      session.reconnectExpiresAt
-        ? Math.max(0, Math.ceil((Date.parse(session.reconnectExpiresAt) - Date.now()) / 1000))
-        : 0;
-    const update = () => {
-      label.textContent = `PID ${session.pid} · ${session.cwd} · ${session.attached ? '已连接' : `等待重连 · 剩余 ${remaining()} 秒`} · ${new Date(session.startedAt).toLocaleTimeString()}`;
-    };
-    update();
-    const timer = setInterval(update, 1000);
-    const oldCleanup = desktop.utilityCleanup;
-    desktop.utilityCleanup = () => {
-      oldCleanup();
-      clearInterval(timer);
-    };
-    row.append(
-      label,
-      actionButton(session.attached ? '打开 / 接管' : '恢复终端', async () => {
-        const local = terminalTabs().find((tab) => tab.sessionId === session.id);
-        if (local) {
-          utilityDialog.close();
-          activateTab(local.id);
-          if (!local.socket) openTerminalSocket(local);
-          return;
-        }
-        const fresh = await api('/api/terminals');
-        const current = fresh.sessions.find((item) => item.id === session.id);
-        if (!current) {
-          await showSessions();
-          throw new Error('原终端已结束，未创建新进程');
-        }
-        if (
-          current.attached &&
-          !(await choose(
-            '接管终端',
-            `PID ${session.pid} · ${session.cwd}。原页面的连接将关闭，但不会结束进程。`,
-            [
-              { label: '取消', value: false },
-              { label: '接管', value: true }
-            ]
-          ))
-        )
-          return;
-        utilityDialog.close();
-        createTerminal(focusedGroup(), current);
-      }),
-      actionButton(
-        '结束',
-        async () => {
-          await endTerminalSession(session.id, session.attachmentVersion);
-          await showSessions();
-        },
-        'danger-button'
-      )
-    );
-    utilityBody.append(row);
-  }
 }
 
 export function renameTerminal(tab = focusedTerminal()) {
@@ -446,5 +405,6 @@ export function renameTerminal(tab = focusedTerminal()) {
     const close = tab.tabEl.querySelector<HTMLButtonElement>('.tab-close')!;
     close.title = `关闭 ${value}`;
     close.setAttribute('aria-label', close.title);
+    updateSessionViews();
   });
 }

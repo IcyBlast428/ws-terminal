@@ -15,9 +15,11 @@ import {
   selectedEntries,
   tabs
 } from './state.js';
-import { focusedGroup, focusedTerminal } from './tabs.js';
+import { focusedGroup, focusedTerminal, terminalTabs } from './tabs.js';
 import { openTerminalSocket } from './terminal.js';
-import { notifyError, openUtility, setStatus } from './ui.js';
+import { sessionTitle } from './session-views.js';
+import { listTerminalSessions } from './terminal-api.js';
+import { choose, notifyError, openUtility, setStatus } from './ui.js';
 
 export function initializeFilesystemTree() {
   explorer.currentCwd = '/';
@@ -46,6 +48,11 @@ async function loadNodeIdentity() {
     const element = byId('nodeIdentity');
     element.textContent = label;
     element.title = label;
+    byId('nodeName').textContent = node.name;
+    byId('nodeUser').textContent = node.user;
+    byId('nodeUser').classList.toggle('is-root', node.user === 'root');
+    byId('hostButton').title = label;
+    updateControls();
     document.title = `${node.name} | Web Terminal`;
   }
 }
@@ -98,18 +105,54 @@ export async function connect() {
   }
 }
 
+let confirmingLogout = false;
+
+async function confirmLogout() {
+  const sessions = await listTerminalSessions().catch(() => null);
+  const unsaved = [...tabs.values()].flatMap((tab) => (tab.type === 'file' && tab.dirty ? [tab.path] : []));
+  if (!authState.authenticated) return false;
+  const local = terminalTabs();
+  if (!unsaved.length && sessions?.length === 0 && !local.length) return true;
+  const message = [
+    sessions
+      ? sessions.length
+        ? `此次登录的 ${sessions.length} 个终端将同时结束，包括其他页面和等待恢复的会话。`
+        : local.length
+          ? '本页终端中仍有连接尚未确认。退出将关闭本页并结束此次登录的全部终端。'
+          : '退出后需要重新登录以继续工作。'
+      : '无法核实终端数量。退出会结束此次登录的全部终端，包括其他页面和等待恢复的会话。'
+  ];
+  for (const session of sessions ?? []) {
+    const title = sessionTitle(session.id);
+    message.push([title, `PID ${session.pid}`, session.cwd].filter(Boolean).join(' · '));
+  }
+  if (unsaved.length) message.push(`本页有 ${unsaved.length} 个未保存的文件，退出后将放弃修改。`, ...unsaved);
+  return choose('退出登录？', message.join('\n'), [
+    { label: '取消', value: false },
+    { label: '确认退出', value: true, danger: true }
+  ]);
+}
+
 export async function logout() {
-  const dirtyFiles = [...tabs.values()].filter((tab) => tab.type === 'file' && tab.dirty);
-  if (dirtyFiles.length && !window.confirm('存在未保存的文件，确认退出吗？')) {
-    return;
+  if (authState.loggingOut || confirmingLogout) return;
+  confirmingLogout = true;
+  try {
+    if (!(await confirmLogout())) return;
+  } finally {
+    confirmingLogout = false;
   }
   authState.loggingOut = true;
+  const shell = document.querySelector<HTMLElement>('.shell-page')!;
+  shell.inert = true;
+  byId('logoutProgress').hidden = false;
   updateControls();
   try {
-    const response = await fetch('/api/logout', { method: 'POST' });
+    const response = await fetch('/api/logout', { method: 'POST', signal: AbortSignal.timeout(8000) });
     if (!response.ok) throw new Error('退出请求未成功，请重试');
   } catch (error) {
     authState.loggingOut = false;
+    shell.inert = false;
+    byId('logoutProgress').hidden = true;
     updateControls();
     notifyError(new Error('未能确认退出，当前内容已保留，请检查网络后重试'));
     return;

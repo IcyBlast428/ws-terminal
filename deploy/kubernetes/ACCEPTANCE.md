@@ -1,3 +1,13 @@
+# 1.6.0 local acceptance
+
+The clean build ran on WSL Ubuntu 26.04 x86_64 with Node.js 22.22.1. All automated suites used disposable data and unprivileged loopback services.
+
+- The offline lockfile install, TypeScript checks and cycle checks passed for 54 browser and 26 server modules. All 99 Node tests passed with both optional benchmarks enabled.
+- Linux PTY and HTTP checks and ten Chromium suites passed. They covered login, takeover, guarded saves, editing, session recovery, workspace actions, previews, performance, file selection and the new responsive workbench.
+- The workbench kept its PTY PID, unsaved text and split ratio through layout changes. The tests saved a file at a 320 px viewport, exercised one-shot Ctrl and paste, and checked that closing a target pane while its move menu was open left the source document accessible. A failed logout preserved edits.
+- The browser measured 453,482 uncompressed JavaScript bytes on initial load, compared with 420,387 in 1.5.0. The editor and preview runtimes still load on demand. Under simulated slow reads, 30 restored tabs used at most two concurrent reads. The foreground save completed successfully.
+- Mobile checks used Chromium touch and viewport emulation. Physical keyboards on mobile devices, native touch keyboards, containers and Kubernetes deployments were outside this run.
+
 # 1.5.0 local acceptance
 
 Tested on WSL Ubuntu 26.04 x86_64 with Node.js 22.22.1. The test services ran as an unprivileged user on separate loopback ports with disposable data.

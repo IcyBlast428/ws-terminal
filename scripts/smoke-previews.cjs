@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const { chromium, baseURL, token, outputFolder, browserOptions, waitForIdentity } = require('./browser-test-support.cjs');
+const { chromium, baseURL, token, outputFolder, browserOptions, waitForIdentity, navigateFiles, openTools, openSettings } = require('./browser-test-support.cjs');
 
 function samplePdf() {
   const streams = ['1 0 0 rg 30 30 160 90 re f BT /F1 18 Tf 30 150 Td (FIRST PAGE) Tj ET', '0 0 1 rg 30 30 160 90 re f BT /F1 18 Tf 30 150 Td (SECOND PAGE) Tj ET'];
@@ -26,7 +26,7 @@ async function main() {
   const editor = () => page.locator('.file-pane.active > .file-editor .cm-content');
   const close = () => page.getByRole('button', { name: '关闭窗口', exact: true }).click();
   const open = async name => { await page.locator(`.tree-row[data-path="${fixture}/${name}"] .tree-main`).click(); };
-  const settings = async category => { await page.getByRole('button', { name: '设置', exact: true }).click(); if (category) await page.getByRole('tab', { name: category, exact: true }).click(); };
+  const settings = async category => { await openSettings(page); if (category) await page.getByRole('tab', { name: category, exact: true }).click(); };
   async function cleanup() {
     const listing = await json(`/api/filesystem/list?hidden=1&path=${encodeURIComponent(fixture)}`);
     for (const entry of listing.entries) await mutate('delete', entry.path);
@@ -51,10 +51,13 @@ async function main() {
     assert.equal((await context.request.get(`${baseURL}/api/filesystem/preview?path=${encodeURIComponent(fixture + '/evil.png')}`)).status(), 415);
     const anonymous = await browser.newContext(); assert.equal((await anonymous.request.get(`${baseURL}/api/filesystem/preview?path=${encodeURIComponent(fixture + '/sample.pdf')}`)).status(), 401); await anonymous.close();
     assert.equal((await context.request.get(`${baseURL}/api/filesystem/preview?path=${encodeURIComponent(fixture + '/sample.pdf')}`, { headers: { Origin: 'https://untrusted.invalid' } })).status(), 403);
-    await page.locator('#pathInput').fill(fixture); await page.getByRole('button', { name: '跳转目录', exact: true }).click();
+    await navigateFiles(page, fixture);
     await open('note.txt'); await editor().waitFor();
     await settings('外观'); await page.getByLabel('主题', { exact: true }).selectOption('light'); assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
-    assert.equal(await page.locator('.file-explorer').evaluate(element => getComputedStyle(element).backgroundColor), 'rgb(255, 255, 255)');
+    assert.ok(await page.locator('.file-explorer').evaluate(element => {
+      const rgb = getComputedStyle(element).backgroundColor.match(/[0-9]+/g);
+      return rgb && rgb.slice(0, 3).every(channel => Number(channel) >= 225) && (rgb.length === 3 || rgb[3] === '1');
+    }), 'light appearance should have a light file panel');
     await page.getByRole('tab', { name: '编辑器', exact: true }).click(); await page.getByLabel('编辑器字号', { exact: true }).fill('17'); await page.getByLabel('编辑器字号', { exact: true }).press('Tab');
     await page.getByLabel('自动换行', { exact: true }).check(); await page.getByLabel('缩进宽度', { exact: true }).fill('4'); await page.getByLabel('缩进宽度', { exact: true }).press('Tab'); await close();
     assert.equal(await page.locator('.file-pane.active .file-editor').evaluate(element => element.style.fontSize), '17px'); assert.ok(await page.locator('.file-pane.active .cm-lineWrapping').count());
@@ -69,7 +72,19 @@ async function main() {
     await page.getByRole('combobox', { name: '文件语言', exact: true }).selectOption('json'); assert.ok((await page.locator('.cursor-position').first().textContent()).includes('JSON'));
     await page.getByRole('button', { name: '保存', exact: true }).click(); await page.waitForFunction(() => document.querySelector('.file-pane.active .file-message')?.textContent === '已保存');
     await page.reload(); await waitForIdentity(page); assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
-    assert.equal(await page.locator('.terminal-pane').count(), 0); await page.locator('#pathInput').fill(fixture); await page.getByRole('button', { name: '跳转目录', exact: true }).click();
+    assert.equal(await page.locator('.terminal-pane').count(), 0); await navigateFiles(page, fixture);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await editor().fill('mobile-save');
+    const mobileSave = page.getByRole('button', { name: '保存', exact: true });
+    const saveBounds = await mobileSave.boundingBox();
+    assert.ok(saveBounds && saveBounds.x >= 0 && saveBounds.x + saveBounds.width <= 390, 'save visible without horizontal scroll');
+    await page.screenshot({ path: path.join(outputFolder, 'workbench-1.6-editor-mobile.png') });
+    await mobileSave.click();
+    await page.waitForFunction(() => document.querySelector('.file-pane.active .file-health')?.textContent === '已保存');
+    assert.equal((await read(fixture + '/note.txt')).content, 'mobile-save\n');
+    await page.setViewportSize({ width: 1440, height: 900 });
+    // The mobile drawer closes independently of the desktop sidebar preference.
+    await page.locator('#filesPanel').waitFor();
     await open('data.json'); await editor().waitFor(); await page.getByRole('combobox', { name: '打开方式', exact: true }).selectOption('json'); await page.locator('.file-pane.active .json-value').first().waitFor();
     assert.ok((await page.locator('.json-preview').textContent()).includes('<img src=x')); assert.equal(await page.locator('.json-preview img').count(), 0);
     await open('table.csv'); await editor().waitFor(); await page.getByRole('combobox', { name: '打开方式', exact: true }).selectOption('csv'); await page.getByRole('table', { name: 'CSV 表格', exact: true }).waitFor();
@@ -82,6 +97,8 @@ async function main() {
     await page.screenshot({ path: path.join(outputFolder, 'workbench-1.3-markdown.png') });
     await page.getByRole('combobox', { name: '打开方式', exact: true }).selectOption('text'); assert.ok((await editor().textContent()).includes('parent.qaAttack')); assert.equal((await read(fixture + '/readme.md')).content, texts['readme.md']);
     await open('sample.png'); await page.waitForFunction(() => document.querySelector('.file-pane.active .image-preview img')?.naturalWidth === 160);
+    assert.equal(await page.getByRole('button', { name: '保存', exact: true }).count(), 0);
+    assert.ok(await page.locator('.file-pane.active .file-download').isVisible());
     await page.getByRole('button', { name: '放大图片', exact: true }).click(); assert.ok((await page.locator('.image-preview').evaluate(element => element.previousElementSibling.textContent)).includes('125%'));
     await page.getByRole('button', { name: '旋转图片', exact: true }).click(); assert.ok((await page.locator('.image-preview img').getAttribute('style')).includes('90deg'));
     await open('sample.pdf');
@@ -92,10 +109,10 @@ async function main() {
     await color(0); assert.equal(await page.getByRole('spinbutton', { name: 'PDF 页码', exact: true }).getAttribute('max'), '2'); await page.getByRole('button', { name: 'PDF 下一页', exact: true }).click(); await color(2);
     await page.screenshot({ path: path.join(outputFolder, 'workbench-1.3-pdf-desktop.png') });
     await page.setViewportSize({ width: 390, height: 844 }); await settings('编辑器'); await page.screenshot({ path: path.join(outputFolder, 'workbench-1.3-settings-mobile.png') }); assert.ok((await page.locator('#utilityDialog').boundingBox()).width < 390); await close();
-    await page.route('**/api/logout', route => route.fulfill({ status: 503, contentType: 'application/json', body: '{}' })); await page.getByRole('button', { name: '退出', exact: true }).click(); await page.locator('.notification').filter({ hasText: '未能确认退出' }).waitFor(); assert.equal(new URL(page.url()).pathname, '/'); assert.ok(await page.locator('.file-pane').count()); await page.unroute('**/api/logout');
-    await page.getByRole('button', { name: '退出', exact: true }).click(); await page.waitForURL(url => url.pathname === '/login'); assert.equal(await page.locator('#layoutRoot').count(), 0);
+    await page.route('**/api/logout', route => route.fulfill({ status: 503, contentType: 'application/json', body: '{}' })); await openTools(page); await page.getByRole('button', { name: '退出', exact: true }).click(); await page.locator('.notification').filter({ hasText: '未能确认退出' }).waitFor(); assert.equal(new URL(page.url()).pathname, '/'); assert.ok(await page.locator('.file-pane').count()); await page.unroute('**/api/logout');
+    await openTools(page); await page.getByRole('button', { name: '退出', exact: true }).click(); await page.waitForURL(url => url.pathname === '/login'); assert.equal(await page.locator('#layoutRoot').count(), 0);
     assert.deepEqual(errors, []); assert.deepEqual(external, []);
-    console.log(JSON.stringify({ ok: true, checks: ['dedicated-login-and-logout', 'no-token-storage-or-auto-terminal', 'settings-persist', 'wrap-indent-and-language', 'vim-and-emacs', 'json-tree-xss', 'csv-quoted-records', 'sandboxed-markdown-local-images', 'image-controls', 'pdf-real-pixels-and-pagination', 'preview-auth-and-content-validation', 'desktop-mobile'], errors, externalRequests: external.length }));
+    console.log(JSON.stringify({ ok: true, checks: ['dedicated-login-and-logout', 'no-token-storage-or-auto-terminal', 'settings-persist', 'wrap-indent-and-language', 'vim-and-emacs', 'json-tree-xss', 'csv-quoted-records', 'sandboxed-markdown-local-images', 'image-controls', 'pdf-real-pixels-and-pagination', 'preview-auth-and-content-validation', 'desktop-mobile', 'mobile-save-and-sidebar-restore'], errors, externalRequests: external.length }));
   } finally {
     await context.request.post(baseURL + '/api/login', { data: { token } }).catch(() => {}); await cleanup().catch(() => {}); await context.request.post(baseURL + '/api/logout').catch(() => {}); await browser.close();
   }

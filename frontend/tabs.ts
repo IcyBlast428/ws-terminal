@@ -5,6 +5,12 @@ export function terminalTabs() {
   return [...tabs.values()].filter((tab) => tab.type === 'terminal');
 }
 
+export function occupiedTerminalCount() {
+  return terminalTabs().filter(
+    (tab) => tab.sessionId || tab.socket || tab.tabEl.dataset.connection === 'pending'
+  ).length;
+}
+
 export function groupTabs(group: Group) {
   return [...tabs.values()].filter((tab) => tab.groupId === group.id);
 }

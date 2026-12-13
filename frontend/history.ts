@@ -1,6 +1,6 @@
 import { statusOf } from './http.js';
 import { invalidateDirectory } from './directory.js';
-import { applyDiskContent, renderFile, serializedContent } from './document-content.js';
+import { applyDiskContent, hasFileConflict, renderFile, serializedContent } from './document-content.js';
 import { requestFile, saveFile } from './documents.js';
 import { utilityActions, utilityBody, utilityDialog } from './dom.js';
 import { removeDraft, scheduleDraft } from './drafts.js';
@@ -70,7 +70,7 @@ export async function showMerge(tab: FileTab) {
         tab.externalContent = null;
         tab.error = '';
         tab.dirty = merged !== tab.format.text;
-        tab.message = '已采用合并结果，尚未保存';
+        tab.message = tab.dirty ? '已采用合并结果，尚未保存' : '已采用磁盘版本';
         utilityDialog.close();
         renderFile(tab);
         scheduleDraft(tab);
@@ -114,7 +114,7 @@ export function showFileDiff(fileTab: FileTab) {
   openUtility(`${fileTab.path} · ${fileTab.externalContent ? '磁盘与编辑内容' : '修改对比'}`);
   drawDiff(fileTab.externalContent?.content ?? fileTab.diskContent ?? '', content);
   utilityActions.append(actionButton('返回编辑', () => utilityDialog.close()));
-  if (fileTab.dirty && !fileTab.externalContent)
+  if (fileTab.dirty && !hasFileConflict(fileTab))
     utilityActions.append(
       actionButton(
         '保存',
@@ -249,6 +249,12 @@ export async function checkExternalFiles() {
         if (!stillCurrent() || disk.path !== path) continue;
         if (disk.version === fileTab.version) {
           fileTab.modifiedAt = disk.modifiedAt;
+          if (fileTab.externalContent && !fileTab.draftBaseVersion) {
+            fileTab.externalContent = null;
+            fileTab.error = '';
+            fileTab.message = fileTab.dirty ? '未保存' : '';
+            renderFile(fileTab);
+          }
           continue;
         }
         if (!fileTab.dirty) {

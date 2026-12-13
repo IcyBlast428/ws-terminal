@@ -42,6 +42,7 @@ export function setStatus(state: string, text: string) {
     statusDot.classList.add('pending');
   }
   metaEl.textContent = text || '';
+  metaEl.title = text || '';
 }
 
 export async function copyText(text: string) {

@@ -9,7 +9,7 @@ export function effectiveTheme() {
 export function terminalTheme() {
   const light = effectiveTheme() === 'light';
   return {
-    background: light ? '#ffffff' : '#101216',
+    background: light ? '#ffffff' : '#101418',
     foreground: light ? '#252b2f' : '#e7edf4',
     cursor: light ? '#21684f' : '#63d7aa',
     selectionBackground: light ? '#c8e5d9' : '#364c44',

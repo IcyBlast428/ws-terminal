@@ -72,7 +72,7 @@ export const appearance = {
   terminalFontSize: 14,
   fileFontSize: 13,
   treeFontSize: 14,
-  explorerWidth: 300,
+  explorerWidth: 248,
   explorerResize: null as { pointerId: number; startX: number; startWidth: number } | null
 };
 

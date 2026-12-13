@@ -1,6 +1,8 @@
-import { loadDirectory } from './directory.js';
+import { showPanel, narrowScreen } from './sidebar.js';
+import { openLayoutMenu, toggleDock, locateTerminal, dockLabel } from './pane-actions.js';
+import { loadDirectory, editDirectoryPath } from './directory.js';
 import { saveAllFiles, saveFile, saveFileAs } from './documents.js';
-import { pathInput, workspaceEl } from './dom.js';
+import { workspaceEl } from './dom.js';
 import { showDrafts } from './drafts.js';
 import { openFile } from './file-view.js';
 import { activateTab, closeTab, setExplorerHidden } from './layout.js';
@@ -8,8 +10,17 @@ import { openEntryDialog } from './mutations.js';
 import { basename } from './paths.js';
 import { showPicker } from './picker.js';
 import { showSettingsDialog } from './settings.js';
-import { appearance, authState, desktop, explorer, groups, recentFiles, tabs } from './state.js';
-import { focusedGroup, focusedTab, focusedTerminal, terminalTabs } from './tabs.js';
+import {
+  appearance,
+  authState,
+  desktop,
+  explorer,
+  groups,
+  recentFiles,
+  tabs,
+  directoryCache
+} from './state.js';
+import { focusedGroup, focusedTab, focusedTerminal, occupiedTerminalCount } from './tabs.js';
 import { createTerminal, renameTerminal, showSessions } from './terminal.js';
 import type { PickerItem } from './types.js';
 import { copyText, notifyError } from './ui.js';
@@ -63,7 +74,7 @@ export function commands(): Command[] {
       id: 'terminal.new',
       label: '新建终端',
       shortcut: 'Ctrl+Alt+T',
-      enabled: () => authState.authenticated && terminalTabs().length < authState.config.maxSessions,
+      enabled: () => authState.authenticated && occupiedTerminalCount() < authState.config.maxSessions,
       action: () => createTerminal()
     },
     {
@@ -118,9 +129,8 @@ export function commands(): Command[] {
       shortcut: 'Ctrl+Alt+L',
       enabled: () => authState.authenticated,
       action: () => {
-        setExplorerHidden(false);
-        pathInput.focus();
-        pathInput.select();
+        showPanel('files');
+        editDirectoryPath();
       }
     },
     {
@@ -135,6 +145,25 @@ export function commands(): Command[] {
       enabled: () => authState.authenticated,
       action: () => loadDirectory(explorer.currentCwd, true)
     },
+    {
+      id: 'terminal.locate',
+      label: '定位到终端目录',
+      enabled: () => Boolean(focusedTerminal()?.cwd),
+      action: locateTerminal
+    },
+    { id: 'view.files', label: '浏览文件', action: () => showPanel('files') },
+    {
+      id: 'view.layout',
+      label: '标签与分屏',
+      enabled: () => Boolean(focusedTab()),
+      action: () => openLayoutMenu(focusedGroup())
+    },
+    {
+      id: 'view.dock',
+      label: dockLabel(focusedGroup()),
+      enabled: () => !narrowScreen.matches && Boolean(focusedTab()),
+      action: () => toggleDock(focusedGroup())
+    },
     { id: 'view.tabs', label: '标签总览', shortcut: 'Ctrl+Alt+P', action: showTabOverview },
     { id: 'view.settings', label: '设置', shortcut: 'Ctrl+,', action: showSettings },
     {
@@ -145,7 +174,7 @@ export function commands(): Command[] {
     },
     {
       id: 'view.sidebar',
-      label: '显示或隐藏目录树',
+      label: '显示或隐藏侧栏',
       shortcut: 'Ctrl+Alt+B',
       action: () => setExplorerHidden(!workspaceEl.classList.contains('explorer-hidden'))
     },
@@ -182,11 +211,27 @@ export function runCommand(id: string) {
 }
 
 export function showCommands() {
-  showPicker(
-    '命令面板',
-    commands().map((command) => ({
-      ...command,
-      disabled: command.enabled ? !command.enabled() : false
-    }))
-  );
+  const items: PickerItem[] = commands().map((command) => ({
+    ...command,
+    disabled: command.enabled ? !command.enabled() : false
+  }));
+  if (authState.authenticated) {
+    const open = new Set<string>();
+    for (const tab of tabs.values()) {
+      if (tab.type === 'file') open.add(tab.path);
+      items.push({
+        label: tab.title,
+        detail: tab.type === 'file' ? tab.path : '已打开的终端',
+        action: () => activateTab(tab.id)
+      });
+    }
+    const entries = directoryCache.get(explorer.currentCwd)?.entries ?? [];
+    const paths = new Set([
+      ...recentFiles,
+      ...entries.filter((entry) => entry.type === 'file').map((entry) => entry.path)
+    ]);
+    for (const path of paths)
+      if (!open.has(path)) items.push({ label: basename(path), detail: path, action: () => openFile(path) });
+  }
+  showPicker('命令面板', items);
 }

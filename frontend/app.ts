@@ -1,7 +1,12 @@
+import { setupChrome } from './chrome.js';
+import { setupSidebar, narrowScreen, takeDockTarget } from './sidebar.js';
+import { setupTerminalKeys } from './terminal-keys.js';
+import { onFileOpen, openLayoutMenu, updateDockButtons, toggleDock, locateTerminal } from './pane-actions.js';
 import { onSessionExpired } from './http.js';
 import { runCommand, showCommands, showSettings, showTabOverview } from './commands.js';
 import {
   completePath,
+  setupExplorer,
   hideTreeContextMenu,
   onFileSelected,
   loadDirectory,
@@ -29,7 +34,6 @@ import {
   entryForm,
   entryNameInput,
   explorerResizer,
-  fileExplorerEl,
   increaseFontButton,
   layoutRoot,
   logoutButton,
@@ -75,13 +79,36 @@ import {
 } from './state.js';
 import { focusedGroup, focusedTab, focusedTerminal } from './tabs.js';
 import { scheduleFitAllVisibleTerminals, setTerminalFontSize } from './terminal-display.js';
-import { createTerminal, renameTerminal, showSessions } from './terminal.js';
+import {
+  setupSessionViews,
+  confirmTerminalClose,
+  updateSessionViews,
+  createTerminal,
+  renameTerminal,
+  showSessions
+} from './terminal.js';
 import { calculateSize, downloadFile, showProperties, uploadFiles } from './transfers.js';
 import { copyText, notifyError, setStatus } from './ui.js';
 import { layoutSnapshot, positionFocusedGroup, restoreFocus } from './workspace.js';
 
-configureLayout({ beginTabDrag, confirmFileClose, createTerminal, renameTerminal });
-onFileSelected(openFile);
+configureLayout({
+  beginTabDrag,
+  confirmFileClose,
+  createTerminal,
+  renameTerminal,
+  confirmTerminalClose,
+  updateSessionViews,
+  openLayoutMenu,
+  toggleDock,
+  updateDockButtons
+});
+const filesPanel = byId('filesPanel');
+const openFromSidebar = (path: string) => onFileOpen(takeDockTarget(), openFile(path));
+onFileSelected(openFromSidebar);
+byId('newSession').addEventListener('click', () => createTerminal());
+byId('openTabs').addEventListener('click', showTabOverview);
+byId('compactSettings').addEventListener('click', () => showSettings());
+byId('locateCwd').addEventListener('click', locateTerminal);
 onSessionExpired(() => {
   authState.authenticated = false;
   updateControls();
@@ -237,7 +264,7 @@ document.addEventListener('keydown', (event) => {
 document.addEventListener(
   'keydown',
   (event) => {
-    if (event.isComposing || event.getModifierState?.('AltGraph')) return;
+    if (authState.loggingOut || event.isComposing || event.getModifierState?.('AltGraph')) return;
     const dialogOpen = Boolean(document.querySelector('dialog[open]'));
     const modifier = event.ctrlKey || event.metaKey;
     const key = event.key.toLowerCase();
@@ -278,13 +305,27 @@ document.addEventListener(
       !(appearance.preferences.keymap === 'emacs' && (event.target as Element).closest('.file-editor'))
     )
       command = 'file.save';
+    if (command === 'tab.close' && event.repeat) {
+      event.preventDefault();
+      return;
+    }
     if (command) {
       event.preventDefault();
       event.stopImmediatePropagation();
       runCommand(command);
       return;
     }
-    if (!dialogOpen && event.key === 'Escape' && desktop.focusMode) {
+    if (
+      !dialogOpen &&
+      event.key === 'Escape' &&
+      desktop.focusMode &&
+      !desktop.tabDrag &&
+      treeContextMenu.hidden &&
+      byId('toolsMenu').hidden &&
+      !(event.target as Element).closest(
+        '.terminal-pane,.file-editor,#fileExplorer, input,textarea,select,[contenteditable]'
+      )
+    ) {
       event.preventDefault();
       restoreFocus();
     }
@@ -292,7 +333,7 @@ document.addEventListener(
   { capture: true }
 );
 
-fileExplorerEl.addEventListener('keydown', (event) => {
+filesPanel.addEventListener('keydown', (event) => {
   if (
     !(event.target instanceof Element) ||
     event.target.matches('textarea, select, input:not([type="checkbox"])') ||
@@ -370,7 +411,9 @@ directoryTreeEl.addEventListener(
 );
 
 sidebarToggleButton.addEventListener('click', () => {
-  setExplorerHidden(!workspaceEl.classList.contains('explorer-hidden'));
+  const opening = workspaceEl.classList.contains('explorer-hidden');
+  setExplorerHidden(!opening);
+  if (opening && narrowScreen.matches) byId('sessionsSwitch').focus();
 });
 
 explorerResizer.addEventListener('pointerdown', (event) => {
@@ -410,7 +453,7 @@ explorerResizer.addEventListener('pointerup', finishExplorerResize);
 
 explorerResizer.addEventListener('pointercancel', finishExplorerResize);
 
-explorerResizer.addEventListener('dblclick', () => setExplorerWidth(300));
+explorerResizer.addEventListener('dblclick', () => setExplorerWidth(248));
 
 explorerResizer.addEventListener('keydown', (event) => {
   if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') {
@@ -425,7 +468,11 @@ window.addEventListener('resize', () => setExplorerWidth(appearance.explorerWidt
 async function init() {
   applyPreferences(appearance.preferences);
   setExplorerWidth(appearance.explorerWidth, false);
-  setExplorerHidden(false);
+  setupChrome();
+  setupSidebar(openFromSidebar, setExplorerWidth);
+  setupExplorer();
+  setupTerminalKeys();
+  setupSessionViews();
   const rootGroup = createGroup();
   focusGroup(rootGroup);
   try {
@@ -434,7 +481,7 @@ async function init() {
       throw new Error('Config unavailable');
     }
     authState.config = { ...authState.config, ...(await response.json()) };
-    titleEl.textContent = authState.config.title || 'WS Terminal';
+    titleEl.textContent = authState.config.title || 'WSTerm';
     if (authState.config.authRequired) {
       authState.authenticated = (await fetch('/api/session', { cache: 'no-store' })).ok;
     } else {
@@ -444,7 +491,7 @@ async function init() {
     renderDirectoryTree();
     if (authState.authenticated) {
       initializeFilesystemTree();
-      setStatus('pending', '已登录，未启动 Terminal');
+      setStatus('pending', '已登录，选择会话或新建终端');
     } else {
       setStatus('pending', '需要访问令牌');
       showAuthentication();
@@ -507,20 +554,19 @@ byId<HTMLButtonElement>('uploadButton').addEventListener('click', () => uploadIn
 
 uploadInput.addEventListener('change', () => uploadFiles([...(uploadInput.files || [])]).catch(notifyError));
 
-fileExplorerEl.addEventListener('dragover', (event) => {
+filesPanel.addEventListener('dragover', (event) => {
   if (event.dataTransfer?.types.includes('Files')) {
     event.preventDefault();
-    fileExplorerEl.classList.add('file-drop-target');
+    filesPanel.classList.add('file-drop-target');
   }
 });
 
-fileExplorerEl.addEventListener('dragleave', (event) => {
-  if (!fileExplorerEl.contains(event.relatedTarget as Node | null))
-    fileExplorerEl.classList.remove('file-drop-target');
+filesPanel.addEventListener('dragleave', (event) => {
+  if (!filesPanel.contains(event.relatedTarget as Node | null)) filesPanel.classList.remove('file-drop-target');
 });
 
-fileExplorerEl.addEventListener('drop', (event) => {
-  fileExplorerEl.classList.remove('file-drop-target');
+filesPanel.addEventListener('drop', (event) => {
+  filesPanel.classList.remove('file-drop-target');
   if (!event.dataTransfer?.files.length) return;
   event.preventDefault();
   if (authState.authenticated) uploadFiles([...event.dataTransfer.files]).catch(notifyError);

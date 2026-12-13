@@ -1,4 +1,5 @@
 'use strict';
+const { navigateFiles, endTab }=require('./browser-test-support.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
@@ -37,8 +38,7 @@ async function run() {
     const original = '\uFEFFalpha=1\r\n\r\n';
     const upload = await context.request.post(`${baseURL}/api/filesystem/upload?path=${encodeURIComponent(file)}`, { data: Buffer.from(original), headers: { 'Content-Type': 'application/octet-stream' } });
     assert.equal(upload.status(), 200);
-    await page.getByLabel('目录路径', { exact: true }).fill(fixture);
-    await page.getByRole('button', { name: '跳转目录', exact: true }).click();
+    await navigateFiles(page,fixture);
     await page.getByRole('treeitem', { name: 'note.conf', exact: true }).click();
     const explorerBounds = await page.locator('#fileExplorer').boundingBox();
     for (const size of await page.locator('.tree-size').all()) {
@@ -110,16 +110,16 @@ async function run() {
     await page.waitForTimeout(600); await context.setOffline(false);
     await page.waitForFunction(() => document.querySelector('#meta').textContent.includes('/bin/bash'), { timeout: 20000 });
     sessions = (await json('/api/terminals')).sessions; assert.equal(sessions[0].id, session.id); assert.equal(sessions[0].pid, session.pid);
-    await page.getByRole('button', { name: '关闭 Terminal 1', exact: true }).click();
+    await endTab(page, 'Terminal 1');
     for (let attempt = 0; attempt < 20 && (await json('/api/terminals')).sessions.length; attempt++) await page.waitForTimeout(100);
     assert.equal((await json('/api/terminals')).sessions.length, 0);
 
-    await page.getByRole('button', { name: '隐藏目录', exact: true }).click();
+    await page.getByRole('button', { name: '隐藏侧栏', exact: true }).click();
     assert.equal(await page.locator('#fileExplorer').isVisible(), false);
-    await page.getByRole('button', { name: '显示目录', exact: true }).click();
+    await page.getByRole('button', { name: '显示侧栏', exact: true }).click();
     const resizer = page.locator('#explorerResizer'); await resizer.press('ArrowRight'); await resizer.press('ArrowRight');
-    assert.equal(await resizer.getAttribute('aria-valuenow'), '340');
-    await resizer.dblclick(); assert.equal(await resizer.getAttribute('aria-valuenow'), '300');
+    assert.equal(await resizer.getAttribute('aria-valuenow'), '288');
+    await resizer.dblclick(); assert.equal(await resizer.getAttribute('aria-valuenow'), '248');
     await context.request.post(`${baseURL}/api/filesystem/upload?path=${encodeURIComponent(fixture + '/compare.json')}`, { data: Buffer.from('{"node":"test","enabled":true}\n'), headers: { 'Content-Type': 'application/octet-stream' } });
     await page.getByRole('button', { name: '刷新目录', exact: true }).click();
     await page.getByRole('treeitem', { name: 'compare.json', exact: true }).click();
@@ -140,10 +140,10 @@ async function run() {
     assert.equal(await page.locator('.split-group').count(), 2);
     assert.ok(Math.abs(Number(await page.locator('.split-layout').getAttribute('data-ratio')) - ratio) < 0.01);
     assert.equal(await page.locator('.terminal-pane').count(), 0);
-    await page.setViewportSize({ width: 390, height: 844 }); await page.getByRole('button', { name: '隐藏目录', exact: true }).click();
+    await page.setViewportSize({ width: 390, height: 844 }); await page.locator('#fileExplorer').waitFor({state:'hidden'});
     await page.waitForTimeout(200);
     assert.ok((await page.locator('.workbench').boundingBox()).width > 380);
-    assert.ok(await page.locator('.cm-content').first().isVisible());
+    assert.equal(await page.locator('.cm-content:visible').count(),1);
     await page.screenshot({ path: path.join(outputFolder, 'workbench-1.0-mobile.png') });
     assert.equal(errors.length, 0, errors.join('\n'));
     console.log('Browser smoke passed: editor, BOM/CRLF, backup restore, diff, external edits, upload/download, PTY reconnect/close, sidebar, workspace restore, desktop/mobile.');

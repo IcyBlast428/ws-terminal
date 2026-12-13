@@ -1,0 +1,209 @@
+/* Pane size, not viewport size, determines which file commands can be pinned. */
+.file-pane {
+  container: document / inline-size;
+}
+.file-pane.active {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto auto auto;
+}
+.file-pane .file-toolbar {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 5px;
+  overflow: visible;
+  padding: 4px 7px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  background: var(--surface);
+}
+.file-pane .file-address {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 6px;
+  color: inherit;
+  border: 0;
+  background: transparent;
+}
+.file-address svg {
+  width: 15px;
+  flex: none;
+}
+/* Truncate the leading directories first. Isolate the actual LTR path. */
+.file-path-tail {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  direction: rtl;
+  text-align: left;
+}
+.file-address .file-path {
+  direction: ltr;
+  unicode-bidi: isolate;
+  font-size: 12px;
+  color: var(--muted);
+}
+.file-pane .file-quick {
+  display: inline-flex;
+  flex: none;
+  gap: 1px;
+}
+.file-pane .file-toolbar .icon-button {
+  width: 30px;
+  height: 30px;
+  color: var(--muted);
+  border: 0;
+  background: transparent;
+  padding: 0;
+}
+.file-pane .file-toolbar :is(.icon-button, .file-address):hover:not(:disabled),
+.file-pane .file-toolbar .file-address:hover .file-path {
+  background: var(--panel-strong);
+  color: var(--text);
+}
+.file-pane .file-toolbar .save-button {
+  flex: none;
+  font-size: 13px;
+  font-weight: 500;
+  min-width: 50px;
+  padding: 0 11px;
+  height: 29px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--panel-strong);
+  color: var(--muted);
+}
+.file-pane .file-toolbar .save-button.dirty {
+  background: var(--accent);
+  color: var(--surface);
+}
+.file-pane.has-conflict .file-toolbar .save-button.dirty {
+  background: var(--warning);
+}
+.file-pane .file-toolbar .save-button.dirty:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+.file-pane .viewer-select,
+.file-pane .editor-statusbar select {
+  color: var(--text);
+  border-color: transparent;
+  background: var(--panel);
+  border-radius: 5px;
+  min-width: 0;
+  padding: 0 4px;
+  cursor: pointer;
+  font-size: 12px;
+}
+.file-pane .viewer-select {
+  width: 108px;
+  height: 29px;
+}
+.file-pane .editor-statusbar select {
+  max-width: 108px;
+  color: var(--muted);
+}
+.file-pane :is(.viewer-select, .editor-statusbar select):hover {
+  border-color: var(--line);
+  color: var(--text);
+}
+.file-pane .editor-statusbar {
+  min-height: 29px;
+  gap: 14px;
+  font-size: 12px;
+}
+.file-pane .cursor-position {
+  flex: 1;
+}
+.file-health { flex: none; }
+.file-health.pending { color: var(--warning); }
+.file-pane .file-meta {
+  display: inline;
+  color: var(--muted);
+  font-size: 12px;
+}
+.file-pane .file-status {
+  padding: 18px 10px;
+  overflow-wrap: anywhere;
+  overflow: auto;
+}
+.file-feedback {
+  grid-row: 3;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  background: var(--panel);
+  min-width: 0;
+  max-height: min(32vh, 140px);
+  overflow: auto;
+}
+.file-pane .file-feedback .file-message {
+  font-size: 12px;
+  min-width: 0;
+  flex: 1 1 210px;
+  background: transparent;
+  padding: 6px 10px;
+  border: 0;
+  overflow-wrap: anywhere;
+}
+.file-pane .file-feedback .file-message.error,
+.file-pane .file-status.error {
+  color: var(--danger);
+}
+.file-pane.has-conflict .file-feedback {
+  padding: 5px 9px;
+  border-top: 1px solid var(--line);
+  background: color-mix(in srgb, var(--warning) 9%, var(--surface));
+}
+.file-pane.has-conflict .file-feedback .file-message {
+  padding: 0;
+  color: var(--warning);
+}
+.file-conflict-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.file-conflict-actions button {
+  padding: 0 9px;
+  font-size: 12px;
+  height: 27px;
+}
+.file-pane:not(.has-conflict) .file-conflict-actions,
+.file-pane.has-conflict .file-toolbar .refresh-icon,
+.file-pane.previewing .file-quick button:first-child {
+  display: none;
+}
+@container document (max-width: 760px) {
+  .file-pane .file-quick { display: none; }
+  .editor-statusbar .file-meta { display: none; }
+  .file-pane .editor-statusbar { gap: 9px; }
+}
+@container document (max-width: 470px) {
+  .file-pane:not(.binary-view, .read-failed) .file-toolbar .refresh-icon { display: none; }
+  .file-pane .file-toolbar { padding: 4px; gap: 3px; }
+  .file-pane .file-address { padding: 0 4px; gap: 5px; }
+  .file-pane .viewer-select { width: 93px; }
+  .file-pane .file-address svg { display: none; }
+  .file-pane .editor-statusbar { gap: 6px; padding-inline: 7px; }
+}
+@container document (max-width: 319px) {
+  .file-pane .file-address { padding-inline: 2px; }
+  .file-pane .file-toolbar .save-button { padding-inline: 6px; }
+  .file-pane .viewer-select,
+  .file-pane.binary-view .file-meta { display: none; }
+  .file-pane .editor-statusbar select { max-width: 77px; }
+  .file-pane .editor-statusbar { padding-inline: 4px; }
+}
+@media (pointer: coarse) {
+  .file-pane .file-toolbar { padding-block: 1px; }
+  .file-pane .file-toolbar .icon-button { width: 44px; height: 44px; }
+  .file-pane .file-toolbar :is(.save-button, .file-address, .viewer-select),
+  .file-conflict-actions button { min-height: 42px; }
+  .file-pane .editor-statusbar select { height: 36px; }
+}

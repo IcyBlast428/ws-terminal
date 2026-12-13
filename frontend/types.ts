@@ -130,6 +130,8 @@ export interface FileTab extends TabChrome {
   previewEl: HTMLElement;
   viewerSelect: HTMLSelectElement;
   editorStatus: HTMLElement;
+  health: HTMLElement;
+  readyActions: HTMLButtonElement[];
   cursorStatus: HTMLElement;
   languageSelect: HTMLSelectElement;
 }

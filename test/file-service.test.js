@@ -43,6 +43,86 @@ test('serializes conflicting concurrent saves without losing the winning edit', 
   assert.equal(outcomes[1].reason.code, 'ESTALE'); assert.equal(await fs.readFile(file, 'utf8'), 'winner');
 }));
 
+test('saving through a hard link preserves the inode, mode and ownership, including empty saves', { skip: process.platform !== 'linux' }, async () => fixture(async (service, folder) => {
+  const file = path.join(folder, 'note');
+  const alias = path.join(folder, 'alias');
+  await fs.writeFile(file, 'original');
+  await fs.chmod(file, 0o640);
+  await fs.link(file, alias);
+  const before = await fs.stat(file);
+  const initial = await readTextFile(alias, 4096);
+  const saved = await service.write(alias, '', initial.version);
+  assert.deepEqual(saved, { ...await readTextFile(file, 4096), path: alias });
+  assert.equal(saved.content, '');
+  const after = await fs.stat(alias);
+  for (const key of ['ino', 'mode', 'uid', 'gid']) assert.equal(after[key], before[key]);
+}));
+
+test('a same-size edit during backup wins over the pending save', { skip: process.platform !== 'linux' }, async () => fixture(async (service, folder) => {
+  const file = path.join(folder, 'note');
+  await fs.writeFile(file, 'original');
+  const initial = await readTextFile(file, 4096);
+  const backup = service.backup.bind(service);
+  service.backup = async (...args) => {
+    await backup(...args);
+    await fs.writeFile(file, 'external');
+  };
+  await assert.rejects(service.write(file, 'browser', initial.version), { code: 'ESTALE' });
+  assert.equal(await fs.readFile(file, 'utf8'), 'external');
+  const [saved] = await service.backups(file);
+  assert.equal((await service.backupContent(file, saved.id)).content, 'original');
+}));
+
+test('a replacement during backup leaves both the new path and old file untouched', { skip: process.platform !== 'linux' }, async () => fixture(async (service, folder) => {
+  const file = path.join(folder, 'note');
+  const old = path.join(folder, 'old');
+  await fs.writeFile(file, 'original');
+  const initial = await readTextFile(file, 4096);
+  service.backup = async () => {
+    await fs.rename(file, old);
+    await fs.writeFile(file, 'original');
+  };
+  await assert.rejects(service.write(file, 'browser', initial.version), { code: 'ESTALE' });
+  assert.equal(await fs.readFile(file, 'utf8'), 'original');
+  assert.equal(await fs.readFile(old, 'utf8'), 'original');
+}));
+
+test('overwriting an upload rejects a retargeted symlink even if its original inode is unchanged', { skip: process.platform !== 'linux' }, async () => fixture(async (service, folder) => {
+  const file = path.join(folder, 'link');
+  await fs.writeFile(path.join(folder, 'a'), 'old');
+  await fs.writeFile(path.join(folder, 'b'), 'new');
+  await fs.symlink('a', file);
+  const initial = await service.metadata(file);
+  service.backup = async () => {
+    await fs.unlink(file);
+    await fs.symlink('b', file);
+  };
+  await assert.rejects(service.upload(file, Readable.from(['browser']), true, initial.fingerprint), { code: 'ESTALE' });
+  assert.equal(await fs.readFile(path.join(folder, 'a'), 'utf8'), 'old');
+  assert.equal(await fs.readFile(file, 'utf8'), 'new');
+  assert.ok(!(await fs.readdir(folder)).some(name => name.startsWith('.ws-terminal-upload-')));
+}));
+
+test('a concurrent edit after sync is never returned as a successful save', { skip: process.platform !== 'linux' }, async t => fixture(async (service, folder) => {
+  const file = path.join(folder, 'note');
+  await fs.writeFile(file, 'original');
+  const initial = await readTextFile(file, 4096);
+  const open = fs.open;
+  t.mock.method(fs, 'open', async (...args) => {
+    const handle = await open(...args);
+    if (args[0] === file && args[1] === 'r+') {
+      const sync = handle.sync.bind(handle);
+      t.mock.method(handle, 'sync', async () => {
+        await sync();
+        await fs.writeFile(file, 'external');
+      });
+    }
+    return handle;
+  });
+  await assert.rejects(service.write(file, 'browser!', initial.version), { code: 'ESTALE' });
+  assert.equal(await fs.readFile(file, 'utf8'), 'external');
+}));
+
 test('streams binary uploads, rejects duplicate names and stale overwrites, cleans incomplete transfers', { skip: process.platform !== 'linux' }, async () => fixture(async (service, folder) => {
   const file = path.join(folder, 'binary.dat'); const content = Buffer.from([0, 1, 2, 255]);
   await service.upload(file, Readable.from([content]), false);

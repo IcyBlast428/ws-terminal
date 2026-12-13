@@ -9,6 +9,9 @@ const WebSocket = require('ws');
 const baseUrl = new URL(process.env.WS_TERMINAL_TEST_URL || 'http://127.0.0.1:8765');
 const accessToken = process.env.WS_TERMINAL_TEST_TOKEN || process.env.WS_TERMINAL_TOKEN;
 
+const expectedUid = process.env.WS_TERMINAL_TEST_HOST_MODE === '1' ? '0' : process.env.WS_TERMINAL_TEST_UID || '0';
+if (!/^\d+$/.test(expectedUid)) throw new Error('Expected a numeric WS_TERMINAL_TEST_UID');
+
 if (!accessToken) {
   process.stderr.write('WS_TERMINAL_TEST_TOKEN or WS_TERMINAL_TOKEN is required\n');
   process.exit(1);
@@ -47,13 +50,13 @@ function exerciseTerminal(cookie, options) {
       reject(new Error(`Terminal ${options.marker} timed out; output=${JSON.stringify(output.slice(-1000))}`));
     }, 10000);
     let output = '';
-    let sawRootUser = false;
+    let sawExpectedUser = false;
     let sawCwdChange = false;
     let sawDirectory = false;
     let sawFile = false;
 
     const finishIfComplete = () => {
-      if (!sawRootUser || !sawCwdChange || !sawDirectory || !sawFile || !output.includes(options.marker) || (options.expectedContent && !output.includes(options.expectedContent)) || (options.startCwd && !output.includes(`SMOKE_START=${options.startCwd}`))) {
+      if (!sawExpectedUser || !sawCwdChange || !sawDirectory || !sawFile || !output.includes(options.marker) || (options.expectedContent && !output.includes(options.expectedContent)) || (options.startCwd && !output.includes(`SMOKE_START=${options.startCwd}`))) {
         return;
       }
       clearTimeout(timeout);
@@ -76,7 +79,7 @@ function exerciseTerminal(cookie, options) {
         if (Number.isSafeInteger(message.sequence)) {
           ws.send(JSON.stringify({ type: 'ack', sequence: message.sequence }));
         }
-        sawRootUser = /SMOKE_UID=0(?:\r\n|\r|\n)/.test(output);
+        sawExpectedUser = output.split(/[\r\n]/).includes(`SMOKE_UID=${expectedUid}`);
         finishIfComplete();
         return;
       }

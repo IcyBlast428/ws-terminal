@@ -4,6 +4,15 @@
 
 运行时不访问 CDN 或互联网。前端使用项目内的 `xterm.js`、CodeMirror 和 Lucide 图标，后端使用 Node.js、`ws` 和 `node-pty`。
 
+## 1.3.2 可靠性修复
+
+- 接管终端时旧页面只关闭本地视图。重连与结束请求校验连接版本，避免旧页面误关或抢回会话。断线回放与实时输出共用流控窗口，超长粘贴会提示并拒绝整条输入，保留终端。
+- 单项重命名与批量移动共用 GNU mv 的禁止覆盖逻辑。文本保存和覆盖上传会在备份后复核目标，写入后校验内容与路径。为保留权限与硬链接仍采用原地写入，无法与任意外部程序形成互斥事务。
+- 恢复基于旧版本的草稿后，需要先比较合并或另存为。多页面更新同一路径的草稿时校验修订号，冲突时保留服务器上的草稿和本地编辑，按提示重新查看后再决定如何处理。
+- 保存、重读和改名互相协调，保存结果异常时保留待保存内容。未编辑的文本另存为按原字节保留，混合换行文件按行对齐保留原有分隔符。新增行优先使用文件中首个换行符，差异过大无法对齐时提示分批编辑。
+- PDF.js 切换到相同版本的兼容构建，支持尚未实现 `Map.getOrInsertComputed` 的 Chromium 140。引擎和 Worker 均随离线包提供。
+- 升级前先保存编辑并结束重要任务。重启服务会结束现有终端，升级后请刷新已打开的页面。自定义客户端在接管或结束会话时应携带会话列表或 `ready` 返回的 `attachmentVersion`。更新已有草稿需发送 `expectedRevision`，按路径删除需携带 `X-Draft-Revision`，均来自上次读取或保存的 `revision`。过期请求返回 HTTP 409。
+
 ## 1.3.1 登录页外观
 
 - 登录页标题改为 `WSTerm`，不显示访问地址；背景使用本地 Canvas 数字雨，轻微模糊，登录区域自动淡出，表单文字和输入框不模糊。
@@ -78,7 +87,7 @@
 已提供多阶段 `Dockerfile` 和 [DaemonSet 部署说明](deploy/kubernetes/README.md)。镜像内含 Node.js 和 Linux PTY 模块，不要求目标节点安装 Node.js 或 npm。
 
 ```bash
-docker build -t ws-terminal:1.3.1 .
+docker build -t ws-terminal:1.3.2 .
 ```
 
 宿主机模式需要特权容器和宿主机 PID/网络命名空间：Terminal 进入宿主机环境，文件树访问同一宿主机文件系统。普通容器模式只操作容器自身，不能将容器内的 root 误认为宿主机 root。节点端口 8002 必须空闲，镜像 CPU 架构必须匹配；请按部署说明替换镜像地址、配置 Secret，并在目标集群验收。
@@ -140,15 +149,15 @@ bash scripts/prepare-offline-bundle.sh
 包名包含 CPU 架构、libc 和 Node ABI，例如：
 
 ```text
-ws-terminal-1.3.1-linux-x86_64-glibc-nodeabi137-offline.tgz
+ws-terminal-1.3.2-linux-x86_64-glibc-nodeabi137-offline.tgz
 ```
 
 同时会生成 SHA-256 文件。把两个文件传入内网服务器后执行：
 
 ```bash
-sha256sum -c ws-terminal-1.3.1-linux-x86_64-glibc-nodeabi137-offline.tgz.sha256
+sha256sum -c ws-terminal-1.3.2-linux-x86_64-glibc-nodeabi137-offline.tgz.sha256
 sudo mkdir -p /opt/ws-terminal
-sudo tar -xzf ws-terminal-1.3.1-linux-x86_64-glibc-nodeabi137-offline.tgz -C /opt/ws-terminal
+sudo tar -xzf ws-terminal-1.3.2-linux-x86_64-glibc-nodeabi137-offline.tgz -C /opt/ws-terminal
 cd /opt/ws-terminal
 bash scripts/check-offline-runtime.sh
 ```
@@ -317,7 +326,7 @@ curl http://服务器IP:8002/api/health
 预期结果：
 
 ```json
-{"ok":true,"name":"ws-terminal","version":"1.3.1"}
+{"ok":true,"name":"ws-terminal","version":"1.3.2"}
 ```
 
 验证登录、WebSocket 和 PTY 命令链路：
@@ -339,6 +348,10 @@ sudo bash /opt/ws-terminal/scripts/smoke-installed.sh
 草稿在最近编辑停止约 350ms 后提交，只有显示备份完成才说明服务器已接收。网络断开、页面被立即终止或服务器磁盘故障时，最后尚未提交的修改仍可能丢失。每个浏览器标识最多 20 份 / 16 MiB 草稿，服务总计最多 512 份 / 64 MiB；达到上限时明确提示，不静默覆盖其他草稿。
 
 草稿不代替正式备份。加密密钥与密文均在服务器上，不能防御拥有服务器 root 权限的操作者；清空浏览器站点数据会丢失恢复标识。草稿过期后不能恢复，停止服务期间不会执行清理。请通过 HTTPS 保护传输。
+
+新增的 `npm run smoke:takeover` 使用两个真实页面检查接管前后的 PID、终端输入与过期请求。`npm run smoke:documents` 覆盖旧草稿恢复、多页面草稿冲突、保存中重读和重命名、异常回执及混合换行 CSV。这两组沿用下方的浏览器测试环境。
+
+验收脚本默认检查 root 身份。测试当前普通用户启动的 WSL 实例时，可先执行 `export WS_TERMINAL_TEST_UID="$(id -u)" WS_TERMINAL_TEST_USER="$(id -un)"`。宿主机模式的 Linux 验收始终要求 UID 0。请在单独的测试实例运行验收，脚本会创建临时文件与终端。
 
 Linux 开发测试：`npm ci` 后运行 `npm run build`、`npm run check`、`npm test`。浏览器验收还需在测试机单独安装 Playwright/浏览器，设置 `WS_TERMINAL_TEST_URL` 和 `WS_TERMINAL_TEST_TOKEN` 后执行 `npm run smoke:browser`、`npm run smoke:workflows`、`npm run smoke:workspace`、`npm run smoke:previews`。预览验收覆盖独立登录、设置持久化、键位与缩进、Markdown 隔离、JSON/CSV 安全、图片及 PDF 实际像素和翻页，并检查没有外网请求。可通过 `WS_TERMINAL_PLAYWRIGHT_PATH` 指定现有 `playwright-core` 模块，通过 `WS_TERMINAL_BROWSER_PATH` 指定浏览器，截图默认写入忽略提交的 `test-results/`。这些是测试依赖，不是离线运行依赖。
 

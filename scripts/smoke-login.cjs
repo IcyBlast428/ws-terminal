@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const { chromium, baseURL, token, outputFolder, browserOptions } = require('./browser-test-support.cjs');
+const { chromium, baseURL, token, outputFolder, browserOptions, waitForIdentity } = require('./browser-test-support.cjs');
 
 async function main() {
   await fs.mkdir(outputFolder, { recursive: true });
@@ -61,7 +61,7 @@ async function main() {
     await page.getByRole('textbox', { name: '访问令牌', exact: true }).fill(token);
     await page.getByRole('button', { name: '登录', exact: true }).click();
     await page.waitForURL(url => url.pathname === '/');
-    await page.waitForFunction(() => document.querySelector('#nodeIdentity')?.textContent.includes('root'));
+    await waitForIdentity(page);
     assert.equal(await page.locator('#loginRain').count(), 0);
     assert.equal(await page.locator('.terminal-pane').count(), 0);
     await page.getByRole('button', { name: '退出', exact: true }).click();

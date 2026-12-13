@@ -5,6 +5,9 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { normalizeDirectoryPath } = require('./terminal-manager');
 
+// Hash the encrypted record so pre-1.3.2 drafts also have a stable revision.
+const revisionOf = data => crypto.createHash('sha256').update(data).digest('hex');
+
 class DraftStore {
   constructor(config) {
     this.config = config;
@@ -68,13 +71,21 @@ class DraftStore {
     return this.exclusive(async key => {
       const result = [];
       for (const item of (await this.inventory()).filter(item => item.name.startsWith(prefix))) {
-        result.push(this.decode(key, item.name, await fs.readFile(path.join(this.config.draftDir, item.name), 'utf8')));
+        const data = await fs.readFile(path.join(this.config.draftDir, item.name), 'utf8');
+        result.push({ ...this.decode(key, item.name, data), revision: revisionOf(data) });
       }
       return result.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     });
   }
 
   prune() { return this.exclusive(() => this.inventory()); }
+
+  async checkRevision(name, expected) {
+    const data = await fs.readFile(path.join(this.config.draftDir, name), 'utf8');
+    if (expected !== revisionOf(data)) {
+      throw Object.assign(new Error('草稿已变化，请从短期草稿列表重新查看'), { code: 'ESTALE' });
+    }
+  }
 
   put(vault, payload) {
     if (!payload || typeof payload.content !== 'string' || payload.content.includes('\0') || !/^[a-f0-9]{64}$/.test(payload.baseVersion || '')) {
@@ -92,7 +103,9 @@ class DraftStore {
       cipher.setAAD(Buffer.from(name));
       const encrypted = Buffer.concat([cipher.update(JSON.stringify(draft)), cipher.final()]);
       const data = JSON.stringify({ iv: iv.toString('base64'), tag: cipher.getAuthTag().toString('base64'), data: encrypted.toString('base64') });
-      const items = (await this.inventory()).filter(item => item.name !== name);
+      const inventory = await this.inventory();
+      if (inventory.some(item => item.name === name)) await this.checkRevision(name, payload.expectedRevision);
+      const items = inventory.filter(item => item.name !== name);
       const owned = items.filter(item => item.name.startsWith(prefix));
       if (owned.length >= 20 || owned.reduce((sum, item) => sum + item.size, 0) + Buffer.byteLength(data) > 16 * 1024 * 1024 ||
         items.length >= 512 || items.reduce((sum, item) => sum + item.size, 0) + Buffer.byteLength(data) > 64 * 1024 * 1024) {
@@ -103,15 +116,16 @@ class DraftStore {
         await fs.writeFile(temporary, data, { flag: 'wx', mode: 0o600 });
         await fs.rename(temporary, path.join(this.config.draftDir, name));
       } finally { await fs.unlink(temporary).catch(() => {}); }
-      return { path: draft.path, updatedAt: draft.updatedAt, expiresAt: draft.expiresAt };
+      return { path: draft.path, updatedAt: draft.updatedAt, expiresAt: draft.expiresAt, revision: revisionOf(data) };
     });
   }
 
-  remove(vault, value) {
+  remove(vault, value, expectedRevision) {
     const prefix = this.prefix(vault);
-    const name = value ? this.filename(vault, value) : null;
+    const name = value == null ? null : this.filename(vault, value);
     return this.exclusive(async () => {
       const items = await this.inventory();
+      if (name && items.some(item => item.name === name)) await this.checkRevision(name, expectedRevision);
       for (const item of items.filter(item => name ? item.name === name : item.name.startsWith(prefix))) await fs.unlink(path.join(this.config.draftDir, item.name));
     });
   }

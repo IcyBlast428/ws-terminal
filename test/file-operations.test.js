@@ -5,6 +5,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { FileService } = require('../server/src/file-service');
+const { renameEntry } = require('../server/src/terminal-manager');
 const { topLevelPaths, breadcrumbs } = require('../public/assets/workbench-model');
 
 async function fixture(run) {
@@ -17,6 +18,26 @@ test('selection collapses descendants, breadcrumbs preserve real paths', () => {
   assert.deepEqual(topLevelPaths(['/tmp/a/child', '/tmp/a', '/tmp/a', '/tmp/ab']), ['/tmp/a', '/tmp/ab']);
   assert.deepEqual(breadcrumbs('/etc/nginx'), [{ name: '/', path: '/' }, { name: 'etc', path: '/etc' }, { name: 'nginx', path: '/etc/nginx' }]);
 });
+
+test('concurrent renames to a single name preserve both files and their inodes', { skip: process.platform !== 'linux' }, async () => fixture(async (_, folder) => {
+  const names = ['first', 'second'];
+  const sources = names.map(name => path.join(folder, name));
+  const target = path.join(folder, 'shared');
+  const original = await Promise.all(sources.map(async (source, index) => {
+    await fs.writeFile(source, names[index]);
+    return fs.stat(source);
+  }));
+  const results = await Promise.allSettled(sources.map(source => renameEntry(source, 'shared')));
+  assert.equal(results.filter(result => result.status === 'fulfilled').length, 1);
+  const winner = results.findIndex(result => result.status === 'fulfilled');
+  assert.equal(results[1 - winner].reason.code, 'EEXIST');
+  for (const [i, source] of sources.entries()) {
+    const actual = i === winner ? target : source;
+    assert.equal(await fs.readFile(actual, 'utf8'), names[i]);
+    assert.equal((await fs.stat(actual)).ino, original[i].ino);
+  }
+  await assert.rejects(fs.stat(sources[winner]), { code: 'ENOENT' });
+}));
 
 test('save as is exclusive, byte-exact, bounded and does not follow an existing symlink', { skip: process.platform !== 'linux' }, async () => fixture(async (service, folder) => {
   const target = `${folder}/saved`; const content = '\uFEFFone\r\n\r\n';

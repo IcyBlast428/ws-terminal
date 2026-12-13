@@ -337,7 +337,10 @@ function main() {
       Promise.resolve().then(async () => {
         if (req.method === 'GET') return { items: await drafts.list(vault) };
         if (req.method === 'PUT') return drafts.put(vault, await readJson(req, config.maxClientMessageBytes));
-        if (req.method === 'DELETE') { await drafts.remove(vault, url.searchParams.get('path')); return { ok: true }; }
+        if (req.method === 'DELETE') {
+          await drafts.remove(vault, url.searchParams.get('path'), req.headers['x-draft-revision']);
+          return { ok: true };
+        }
         throw Object.assign(new Error('Method not allowed'), { statusCode: 405 });
       }).then(result => sendJson(res, 200, result)).catch(error => sendStatus(res, error.statusCode || filesystemStatus(error), error.message))
         .finally(() => { filesystemLimiter.active--; });
@@ -352,7 +355,10 @@ function main() {
       else if (req.method === 'GET') sendJson(res, 200, { sessions: terminalManager.listSessions(owner) });
       else if (url.pathname === '/api/terminals' && req.method === 'DELETE') {
         const terminal = terminalManager.ownedSession(url.searchParams.get('id'), owner);
+        const version = url.searchParams.get('attachmentVersion');
         if (!terminal) sendStatus(res, 404, 'Terminal session expired');
+        // A legacy tab may send an unconditional DELETE when its socket is replaced.
+        else if ((version ?? '1') !== String(terminal.attachmentVersion)) sendStatus(res, 409, '终端连接已变化，请刷新会话列表');
         else { terminal.close('closed by session manager'); sendJson(res, 200, { ok: true }); }
       } else sendStatus(res, 405, 'Method not allowed');
       return;
@@ -403,8 +409,14 @@ function main() {
       return;
     }
     const resumeId = url.searchParams.get('session');
-    if (resumeId && !terminalManager.ownedSession(resumeId, authSessionId)) {
-      rejectUpgrade(socket, 404, 'Terminal session expired'); return;
+    if (resumeId) {
+      const terminal = terminalManager.ownedSession(resumeId, authSessionId);
+      if (!terminal) { rejectUpgrade(socket, 404, 'Terminal session expired'); return; }
+      // Legacy clients can resume detached sessions, but cannot take over a live socket.
+      const version = url.searchParams.get('attachmentVersion');
+      if (version === null ? terminal.attached : version !== String(terminal.attachmentVersion)) {
+        rejectUpgrade(socket, 409, 'Terminal attachment changed'); return;
+      }
     }
     if (!resumeId && !terminalManager.canCreateSession()) {
       rejectUpgrade(socket, 429, 'Too many sessions');

@@ -3,14 +3,11 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { constants } = require('node:fs');
-const { execFile } = require('node:child_process');
-const { promisify } = require('node:util');
+const { fingerprint, moveExclusive } = require('./file-integrity');
 const { physicalPath } = require('./filesystem-context');
 const { normalizeDirectoryPath, validateEntryName, deleteEntry } = require('./terminal-manager');
 
-const run = promisify(execFile);
 const fail = (message, code = 'EINVAL') => Object.assign(new Error(message), { code });
-const identity = stat => `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
 
 async function directoryIdentity(value) {
   const handle = await fs.open(value, constants.O_RDONLY | constants.O_DIRECTORY);
@@ -22,17 +19,6 @@ function valid(value) {
   const result = normalizeDirectoryPath(value);
   if (!result || result === '/') throw fail('The filesystem root cannot be copied, moved or deleted');
   return result.replace(/\/+$/, '');
-}
-
-// GNU mv uses a no-replace rename on Linux; never interpolate paths into a shell.
-async function moveExclusive(source, target) {
-  const original = await fs.lstat(source);
-  if (original.dev !== (await fs.stat(path.dirname(target))).dev) throw fail('Cross-filesystem moves are not supported; copy first', 'EXDEV');
-  await run('/usr/bin/mv', ['--no-clobber', '--no-target-directory', '--', source, target], { timeout: 30000, maxBuffer: 8192, env: { PATH: '/usr/bin:/bin', LC_ALL: 'C' } });
-  const remaining = await fs.lstat(source).catch(error => { if (error.code !== 'ENOENT') throw error; return null; });
-  if (remaining) throw fail('Destination already exists; nothing was overwritten', 'EEXIST');
-  const moved = await fs.lstat(target);
-  if (moved.dev !== original.dev || moved.ino !== original.ino) throw fail('Move could not be verified', 'ESTALE');
 }
 
 class FileOperations {
@@ -123,7 +109,7 @@ class FileOperations {
     try {
       for (const item of entries) {
         if (Date.now() - started > 30000) throw fail('Copy time limit exceeded', 'EFBIG');
-        if (identity(await fs.lstat(item.source)) !== identity(item.stat)) throw fail('Source changed during copy', 'ESTALE');
+        if (fingerprint(await fs.lstat(item.source)) !== fingerprint(item.stat)) throw fail('Source changed during copy', 'ESTALE');
         const output = path.join(staged, item.relative);
         if (item.stat.isDirectory()) await fs.mkdir(output, { mode: 0o700 });
         else if (item.stat.isSymbolicLink()) await fs.symlink(await fs.readlink(item.source), output);
@@ -132,7 +118,7 @@ class FileOperations {
           let destination;
           try {
             destination = await fs.open(output, 'wx', 0o600);
-            if (identity(await input.stat()) !== identity(item.stat)) throw fail('Source changed during copy', 'ESTALE');
+            if (fingerprint(await input.stat()) !== fingerprint(item.stat)) throw fail('Source changed during copy', 'ESTALE');
             const buffer = Buffer.alloc(65536); let position = 0;
             while (position < item.stat.size) {
               const { bytesRead } = await input.read(buffer, 0, Math.min(buffer.length, item.stat.size - position), position);
@@ -142,7 +128,7 @@ class FileOperations {
               position += bytesRead;
               if (Date.now() - started > 30000) throw fail('Copy time limit exceeded', 'EFBIG');
             }
-            if (identity(await input.stat()) !== identity(item.stat)) throw fail('Source changed during copy', 'ESTALE');
+            if (fingerprint(await input.stat()) !== fingerprint(item.stat)) throw fail('Source changed during copy', 'ESTALE');
             await destination.sync();
             await destination.chmod(item.stat.mode & 0o777);
           } finally { await input.close(); await destination?.close(); }

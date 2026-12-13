@@ -7,6 +7,7 @@ const { pipeline } = require('node:stream/promises');
 const { Transform } = require('node:stream');
 const { Readable } = require('node:stream');
 const { FileOperations } = require('./file-operations');
+const { fingerprint, verifyTarget, verifyContents } = require('./file-integrity');
 const { physicalPath } = require('./filesystem-context');
 const { normalizeDirectoryPath, readTextFile, writeTextFile } = require('./terminal-manager');
 
@@ -14,10 +15,6 @@ function validPath(value) {
   const result = normalizeDirectoryPath(value);
   if (!result) throw Object.assign(new Error('Invalid path'), { code: 'EINVAL' });
   return result;
-}
-
-function fingerprint(stat) {
-  return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
 }
 
 function previewType(buffer) {
@@ -39,7 +36,9 @@ class FileService {
     if (Buffer.byteLength(content) > this.config.maxFileBytes) throw Object.assign(new Error('Text exceeds the editor limit'), { code: 'EFBIG' });
     if (content.includes('\0')) throw Object.assign(new Error('Not a regular text file'), { code: 'EISBINARY' });
     await this.upload(value, Readable.from([Buffer.from(content)]), false);
-    return readTextFile(value, this.config.maxFileBytes);
+    const saved = await readTextFile(value, this.config.maxFileBytes);
+    if (saved.content !== content) throw Object.assign(new Error('File changed on disk'), { code: 'ESTALE' });
+    return saved;
   }
 
   async locked(value, operation) {
@@ -181,8 +180,10 @@ class FileService {
       const diskPath = await physicalPath(filePath, overwrite);
       const temporary = path.join(path.dirname(diskPath), `.ws-terminal-upload-${crypto.randomUUID()}`);
       let bytes = 0;
+      const hash = overwrite ? crypto.createHash('sha256') : null;
       const counter = new Transform({ transform: (chunk, encoding, callback) => {
         bytes += chunk.length;
+        hash?.update(chunk);
         callback(bytes > this.config.maxTransferBytes ? Object.assign(new Error('Transfer size limit exceeded'), { code: 'EFBIG' }) : null, chunk);
       } });
       try {
@@ -196,7 +197,7 @@ class FileService {
           try {
             if (fingerprint(await handle.stat()) !== expectedFingerprint) throw Object.assign(new Error('File changed on disk'), { code: 'ESTALE' });
             await this.backup(filePath);
-            if (fingerprint(await handle.stat()) !== expectedFingerprint) throw Object.assign(new Error('File changed on disk'), { code: 'ESTALE' });
+            await verifyTarget(filePath, stat);
             let position = 0;
             for await (const chunk of fs.createReadStream(temporary)) {
               let offset = 0;
@@ -209,6 +210,7 @@ class FileService {
             }
             await handle.truncate(position);
             await handle.sync();
+            await verifyContents(filePath, handle, bytes, hash.digest('hex'));
           } finally { await handle.close(); }
         } else {
           await fs.promises.link(temporary, diskPath);

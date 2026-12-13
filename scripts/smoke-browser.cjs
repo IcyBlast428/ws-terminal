@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const { chromium, baseURL, token, outputFolder, browserOptions } = require('./browser-test-support.cjs');
+const { chromium, baseURL, token, outputFolder, browserOptions, waitForIdentity } = require('./browser-test-support.cjs');
 const fixture = `/tmp/ws-terminal-browser-${Date.now()}`;
 const file = `${fixture}/note.conf`;
 
@@ -31,7 +31,7 @@ async function run() {
     await page.goto(baseURL); await page.getByRole('textbox', { name: '访问令牌', exact: true }).fill(token);
     await page.getByRole('button', { name: '登录', exact: true }).click();
     await page.waitForURL(url => url.pathname === '/');
-    await page.waitForFunction(() => document.querySelector('#nodeIdentity')?.textContent.includes('root'));
+    await waitForIdentity(page);
     assert.equal(await page.locator('.terminal-pane').count(), 0);
     await mutate('create-directory', '/tmp', path.posix.basename(fixture));
     const original = '\uFEFFalpha=1\r\n\r\n';
@@ -144,7 +144,7 @@ async function run() {
     console.error('Page errors:', errors); throw error;
   } finally {
     await context.setOffline(false).catch(() => {});
-    for (const session of (await json('/api/terminals').catch(() => ({ sessions: [] }))).sessions) await json(`/api/terminals?id=${encodeURIComponent(session.id)}`, { method: 'DELETE' }).catch(() => {});
+    for (const session of (await json('/api/terminals').catch(() => ({ sessions: [] }))).sessions) await json(`/api/terminals?id=${encodeURIComponent(session.id)}&attachmentVersion=${session.attachmentVersion}`, { method: 'DELETE' }).catch(() => {});
     await mutate('delete', file).catch(() => {}); await mutate('delete', `${fixture}/uploaded.txt`).catch(() => {}); await mutate('delete', fixture).catch(() => {});
     await mutate('delete', `${fixture}/compare.json`).catch(() => {}); await mutate('delete', fixture).catch(() => {});
     await mutate('delete', `${fixture}/.hidden`).catch(() => {}); await mutate('delete', fixture).catch(() => {});

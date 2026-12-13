@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const { chromium, baseURL, token, outputFolder, browserOptions } = require('./browser-test-support.cjs');
+const { chromium, baseURL, token, outputFolder, browserOptions, waitForIdentity } = require('./browser-test-support.cjs');
 
 function samplePdf() {
   const streams = ['1 0 0 rg 30 30 160 90 re f BT /F1 18 Tf 30 150 Td (FIRST PAGE) Tj ET', '0 0 1 rg 30 30 160 90 re f BT /F1 18 Tf 30 150 Td (SECOND PAGE) Tj ET'];
@@ -40,7 +40,7 @@ async function main() {
     await page.getByRole('textbox', { name: '访问令牌', exact: true }).fill('invalid-test-token'); await page.getByRole('button', { name: '登录', exact: true }).click();
     await page.getByRole('alert').filter({ hasText: '访问令牌不正确' }).waitFor(); assert.equal(await page.locator('#tokenInput').inputValue(), '');
     await page.getByRole('textbox', { name: '访问令牌', exact: true }).fill(token); await page.getByRole('button', { name: '登录', exact: true }).click();
-    await page.waitForURL(url => url.pathname === '/'); await page.waitForFunction(() => document.querySelector('#nodeIdentity')?.textContent.includes('root'));
+    await page.waitForURL(url => url.pathname === '/'); await waitForIdentity(page);
     assert.equal(await page.locator('#tokenInput').count(), 0); assert.equal(await page.locator('.terminal-pane').count(), 0);
     assert.equal(await page.evaluate(token => Object.values(localStorage).some(value => value.includes(token)), token), false);
     await mutate('create-directory', '/tmp', path.posix.basename(fixture));
@@ -68,7 +68,7 @@ async function main() {
     await settings('编辑器'); await page.getByLabel('编辑器键位', { exact: true }).selectOption('default'); await close(); await editor().fill(''); await editor().press('Tab'); await editor().press('t'); assert.equal(await editor().textContent(), '\tt');
     await page.getByRole('combobox', { name: '文件语言', exact: true }).selectOption('json'); assert.ok((await page.locator('.cursor-position').first().textContent()).includes('JSON'));
     await page.getByRole('button', { name: '保存', exact: true }).click(); await page.waitForFunction(() => document.querySelector('.file-pane.active .file-message')?.textContent === '已保存');
-    await page.reload(); await page.waitForFunction(() => document.querySelector('#nodeIdentity')?.textContent.includes('root')); assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
+    await page.reload(); await waitForIdentity(page); assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
     assert.equal(await page.locator('.terminal-pane').count(), 0); await page.locator('#pathInput').fill(fixture); await page.getByRole('button', { name: '跳转目录', exact: true }).click();
     await open('data.json'); await editor().waitFor(); await page.getByRole('combobox', { name: '打开方式', exact: true }).selectOption('json'); await page.locator('.file-pane.active .json-value').first().waitFor();
     assert.ok((await page.locator('.json-preview').textContent()).includes('<img src=x')); assert.equal(await page.locator('.json-preview img').count(), 0);
@@ -85,7 +85,10 @@ async function main() {
     await page.getByRole('button', { name: '放大图片', exact: true }).click(); assert.ok((await page.locator('.image-preview').evaluate(element => element.previousElementSibling.textContent)).includes('125%'));
     await page.getByRole('button', { name: '旋转图片', exact: true }).click(); assert.ok((await page.locator('.image-preview img').getAttribute('style')).includes('90deg'));
     await open('sample.pdf');
-    const color = async channel => page.waitForFunction(channel => { const canvas = document.querySelector('.file-pane.active .pdf-preview canvas'); if (!canvas?.width) return false; const bytes = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data; let pixels = 0; for (let index = 0; index < bytes.length; index += 4) if (bytes[index + channel] > 180 && bytes[index + (channel === 0 ? 2 : 0)] < 70) pixels++; return pixels > 100; }, channel);
+    const color = async channel => page.waitForFunction(channel => {
+      const error = document.querySelector('.file-pane.active .preview-status.error');
+      if (error) throw new Error(error.textContent);
+      const canvas = document.querySelector('.file-pane.active .pdf-preview canvas'); if (!canvas?.width) return false; const bytes = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data; let pixels = 0; for (let index = 0; index < bytes.length; index += 4) if (bytes[index + channel] > 180 && bytes[index + (channel === 0 ? 2 : 0)] < 70) pixels++; return pixels > 100; }, channel);
     await color(0); assert.equal(await page.getByRole('spinbutton', { name: 'PDF 页码', exact: true }).getAttribute('max'), '2'); await page.getByRole('button', { name: 'PDF 下一页', exact: true }).click(); await color(2);
     await page.screenshot({ path: path.join(outputFolder, 'workbench-1.3-pdf-desktop.png') });
     await page.setViewportSize({ width: 390, height: 844 }); await settings('编辑器'); await page.screenshot({ path: path.join(outputFolder, 'workbench-1.3-settings-mobile.png') }); assert.ok((await page.locator('#utilityDialog').boundingBox()).width < 390); await close();

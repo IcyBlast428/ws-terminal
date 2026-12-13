@@ -24,7 +24,8 @@ test('encrypts drafts, isolates vaults, survives store restart, and preserves or
   assert.equal(bytes.includes('secret-content'), false); assert.equal(bytes.includes('/etc/example.conf'), false);
   if (process.platform === 'linux') assert.equal((await fs.stat(path.join(config.draftDir, name))).mode & 0o777, 0o600);
   assert.equal((await new DraftStore(config).list(vault))[0].content, payload.content);
-  await store.remove(vault, payload.path); assert.deepEqual(await store.list(vault), []);
+  await store.remove(vault, payload.path, (await store.list(vault))[0].revision);
+  assert.deepEqual(await store.list(vault), []);
 }));
 
 test('expires drafts, detects tampering, validates input, and bounds vault storage', () => fixture(async (store, config) => {
@@ -52,3 +53,24 @@ test('previews multiline and control-character pastes and classifies local error
   assert.match(errorText({ status: 502, message: 'Bad Gateway' }), /反向代理/);
   assert.match(errorText({ kind: 'network' }), /网络连接失败/);
 });
+
+test('draft revisions prevent another window overwriting or deleting a newer draft', () => fixture(async (store, config) => {
+  const draft = { path: '/shared', content: 'first', baseVersion: 'b'.repeat(64), expectedRevision: null };
+  const first = await store.put(vault, draft);
+  assert.match(first.revision, /^[a-f0-9]{64}$/);
+  const reopened = new DraftStore(config);
+  assert.equal((await reopened.list(vault))[0].revision, first.revision);
+  await assert.rejects(reopened.put(vault, draft), { code: 'ESTALE' });
+  const update = { ...draft, expectedRevision: first.revision };
+  const results = await Promise.allSettled(['window A', 'window B'].map(content => reopened.put(vault, { ...update, content })));
+  assert.equal(results.filter(result => result.status === 'fulfilled').length, 1);
+  assert.equal(results.find(result => result.status === 'rejected').reason.code, 'ESTALE');
+  const second = results.find(result => result.status === 'fulfilled').value;
+  assert.notEqual(first.revision, second.revision);
+  await assert.rejects(reopened.remove(vault, draft.path, first.revision), { code: 'ESTALE' });
+  const [saved] = await reopened.list(vault);
+  assert.equal(saved.revision, second.revision);
+  assert.equal(saved.content, 'window A');
+  await reopened.remove(vault, draft.path, second.revision);
+  assert.deepEqual(await reopened.list(vault), []);
+}));

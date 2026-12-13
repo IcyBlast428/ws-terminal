@@ -7,6 +7,7 @@ const path = require('node:path');
 
 const { sanitizedEnvironment } = require('./env-file');
 const { physicalPath } = require('./filesystem-context');
+const { moveExclusive, verifyContents } = require('./file-integrity');
 
 let ptyModule = null;
 
@@ -215,6 +216,7 @@ async function writeTextFile(value, content, expectedVersion, maxBytes, beforeWr
     throw error;
   }
   const contentBuffer = Buffer.from(content, 'utf8');
+  if (contentBuffer.includes(0)) throw Object.assign(new Error('Binary file'), { code: 'EISBINARY' });
   if (contentBuffer.length > maxBytes) {
     const error = new Error('File is too large');
     error.code = 'EFBIG';
@@ -251,6 +253,7 @@ async function writeTextFile(value, content, expectedVersion, maxBytes, beforeWr
       throw error;
     }
     if (beforeWrite) await beforeWrite(filePath, currentBuffer);
+    await verifyContents(filePath, handle, currentBuffer.length, currentVersion, stat);
     let written = 0;
     while (written < contentBuffer.length) {
       const result = await handle.write(contentBuffer, written, contentBuffer.length - written, written);
@@ -259,10 +262,15 @@ async function writeTextFile(value, content, expectedVersion, maxBytes, beforeWr
     }
     await handle.truncate(contentBuffer.length);
     await handle.sync();
+    const version = crypto.createHash('sha256').update(contentBuffer).digest('hex');
+    const saved = await verifyContents(filePath, handle, contentBuffer.length, version);
+    return {
+      path: filePath, content: contentBuffer.toString('utf8'), size: saved.size,
+      modifiedAt: saved.mtime.toISOString(), version
+    };
   } finally {
     await handle.close();
   }
-  return readTextFile(filePath, maxBytes);
 }
 
 async function createEntry(parentValue, nameValue, entryType) {
@@ -291,17 +299,7 @@ async function renameEntry(value, nameValue) {
   if (destinationPath === sourcePath) {
     return { operation: 'rename', path: sourcePath, newPath: destinationPath };
   }
-  try {
-    await fs.promises.lstat(await physicalPath(destinationPath, false));
-    const error = new Error('Destination already exists');
-    error.code = 'EEXIST';
-    throw error;
-  } catch (error) {
-    if (error.code !== 'ENOENT') {
-      throw error;
-    }
-  }
-  await fs.promises.rename(await physicalPath(sourcePath, false), await physicalPath(destinationPath, false));
+  await moveExclusive(await physicalPath(sourcePath, false), await physicalPath(destinationPath, false));
   return { operation: 'rename', path: sourcePath, newPath: destinationPath };
 }
 
@@ -431,6 +429,8 @@ class TerminalManager {
     let disconnectTimer = null;
     const replay = [];
     let replayBytes = 0;
+    let outbound = [];
+    let nextOutput = 0;
     const pendingAcknowledgements = new Map();
 
     const shell = this.config.hostMode ? '/usr/bin/nsenter' : this.config.shell;
@@ -450,7 +450,7 @@ class TerminalManager {
       }
     });
 
-    const session = { id, term, ws, startedAt, remoteAddress, authSessionId, close: null, attached: true, cwd };
+    const session = { id, term, ws, startedAt, remoteAddress, authSessionId, close: null, attached: true, attachmentVersion: 0, cwd };
     this.sessions.set(id, session);
     this.logger.log('terminal.connected', {
       sessionId: id,
@@ -512,27 +512,40 @@ class TerminalManager {
       cwdSyncTimer.unref?.();
     };
 
-    const applyOutputBackpressure = () => {
-      if (
-        outputPaused ||
-        !ws || ws.readyState !== 1 ||
-        (ws.bufferedAmount < this.config.wsHighWaterBytes && unacknowledgedBytes < this.config.wsHighWaterBytes) ||
-        typeof term.pause !== 'function'
-      ) {
-        return;
+    // Replay and live output share one ordered queue and the same render-ACK window.
+    const flushOutput = () => {
+      if (closed || !ws || ws.readyState !== 1) return;
+      const { wsLowWaterBytes: low, wsHighWaterBytes: high } = this.config;
+      if (outputPaused && (ws.bufferedAmount > low || unacknowledgedBytes > low)) return;
+      while (nextOutput < outbound.length && ws.bufferedAmount < high) {
+        const { message, bytes } = outbound[nextOutput];
+        // Allow one large PTY frame through an empty window to avoid deadlock.
+        if (unacknowledgedBytes && unacknowledgedBytes + bytes > high) break;
+        if (!send(message)) { ws.terminate(); return; }
+        nextOutput++;
+        pendingAcknowledgements.set(message.sequence, bytes);
+        unacknowledgedBytes += bytes;
       }
-      outputPaused = true;
-      term.pause();
-      drainTimer = setInterval(() => {
-        if (closed || ws.readyState !== 1) {
-          stopOutputBackpressure();
+      if (nextOutput === outbound.length) {
+        outbound.length = nextOutput = 0;
+        if (ws.bufferedAmount < high && unacknowledgedBytes < high) {
+          if (outputPaused) stopOutputBackpressure();
           return;
         }
-        if (ws.bufferedAmount <= this.config.wsLowWaterBytes && unacknowledgedBytes <= this.config.wsLowWaterBytes) {
-          stopOutputBackpressure();
-        }
-      }, 50);
-      drainTimer.unref?.();
+      }
+      if (!outputPaused) {
+        outputPaused = true;
+        term.pause();
+        // Socket buffers may drain without another ACK.
+        drainTimer = setInterval(flushOutput, 50);
+        drainTimer.unref?.();
+      }
+    };
+
+    const resetOutputWindow = () => {
+      pendingAcknowledgements.clear();
+      unacknowledgedBytes = 0;
+      outbound.length = nextOutput = 0;
     };
 
     const closeSession = (reason = 'closed') => {
@@ -545,8 +558,7 @@ class TerminalManager {
       clearTimeout(cwdSyncTimer);
       clearTimeout(disconnectTimer);
       stopOutputBackpressure(false);
-      pendingAcknowledgements.clear();
-      unacknowledgedBytes = 0;
+      resetOutputWindow();
       this.sessions.delete(id);
       terminateProcessGroup(term);
       if (ws && (ws.readyState === 0 || ws.readyState === 1)) {
@@ -582,18 +594,17 @@ class TerminalManager {
     lifetimeTimer.unref?.();
 
     term.onData((data) => {
+      if (closed) return;
       const sequence = ++outputSequence;
       const bytes = Buffer.byteLength(data, 'utf8');
-      replay.push({ type: 'output', data, sequence });
+      const frame = { message: { type: 'output', data, sequence }, bytes };
+      replay.push(frame);
       replayBytes += bytes;
-      while (replayBytes > this.config.replayBytes && replay.length > 1) replayBytes -= Buffer.byteLength(replay.shift().data);
-      pendingAcknowledgements.set(sequence, bytes);
-      unacknowledgedBytes += bytes;
-      if (!send({ type: 'output', data, sequence })) {
-        pendingAcknowledgements.delete(sequence);
-        unacknowledgedBytes -= bytes;
+      while (replayBytes > this.config.replayBytes && replay.length > 1) replayBytes -= replay.shift().bytes;
+      if (ws?.readyState === 1) {
+        outbound.push(frame);
+        flushOutput();
       }
-      applyOutputBackpressure();
       scheduleCwdSync();
     });
 
@@ -620,7 +631,7 @@ class TerminalManager {
 
       if (message.type === 'input' && typeof message.data === 'string') {
         if (Buffer.byteLength(message.data, 'utf8') > this.config.maxInputBytes) {
-          closeSession('input too large');
+          send({ type: 'system', data: '\r\n[ws-terminal] Input too large. Nothing was sent.\r\n' });
           return;
         }
         refreshIdleTimer();
@@ -801,13 +812,7 @@ class TerminalManager {
           pendingAcknowledgements.delete(sequence);
           unacknowledgedBytes = Math.max(0, unacknowledgedBytes - bytes);
         }
-        if (
-          outputPaused &&
-          ws.bufferedAmount <= this.config.wsLowWaterBytes &&
-          unacknowledgedBytes <= this.config.wsLowWaterBytes
-        ) {
-          stopOutputBackpressure();
-        }
+        if (outputPaused) flushOutput();
         return;
       }
 
@@ -825,14 +830,14 @@ class TerminalManager {
     const attach = (socket, after = 0, resumed = false) => {
       if (closed) return false;
       const previous = ws;
-      if (resumed && previous && previous !== socket) previous.close(1000, 'session attached elsewhere');
       ws = socket;
       session.ws = socket;
+      session.attachmentVersion++;
+      if (resumed && previous && previous !== socket) previous.close(1000, 'session attached elsewhere');
       session.attached = true;
       session.reconnectExpiresAt = null;
       clearTimeout(disconnectTimer);
-      pendingAcknowledgements.clear();
-      unacknowledgedBytes = 0;
+      resetOutputWindow();
       socket.on('message', raw => { if (ws === socket) onMessage(raw); });
       socket.on('close', () => {
         if (closed || ws !== socket) return;
@@ -840,25 +845,18 @@ class TerminalManager {
         session.ws = null;
         session.attached = false;
         session.reconnectExpiresAt = Math.min(Date.now() + this.config.reconnectGraceMs, startedAt.getTime() + this.config.maxSessionDurationMs, session.idleExpiresAt || Infinity);
-        pendingAcknowledgements.clear();
-        unacknowledgedBytes = 0;
+        resetOutputWindow();
         stopOutputBackpressure();
         disconnectTimer = setTimeout(() => closeSession('reconnect grace expired'), this.config.reconnectGraceMs);
         disconnectTimer.unref?.();
         this.logger.log('terminal.detached', { sessionId: id, pid: term.pid, graceSeconds: this.config.reconnectGraceMs / 1000 });
       });
       socket.on('error', err => { this.logger.error('terminal.socket_error', err, { sessionId: id }); socket.terminate(); });
-      send({ type: 'ready', id, shell: this.config.shell, cwd: currentCwd, startedAt: startedAt.toISOString(), resumed });
+      send({ type: 'ready', id, attachmentVersion: session.attachmentVersion, shell: this.config.shell, cwd: currentCwd, startedAt: startedAt.toISOString(), resumed });
       if (resumed) {
-        if (replay.length && after < replay[0].sequence - 1) send({ type: 'system', data: '\r\n[ws-terminal] Older disconnected output exceeded the replay limit.\r\n' });
-        for (const message of replay) {
-          if (message.sequence <= after) continue;
-          const bytes = Buffer.byteLength(message.data);
-          pendingAcknowledgements.set(message.sequence, bytes);
-          unacknowledgedBytes += bytes;
-          send(message);
-        }
-        applyOutputBackpressure();
+        if (replay.length && after < replay[0].message.sequence - 1) send({ type: 'system', data: '\r\n[ws-terminal] Older disconnected output exceeded the replay limit.\r\n' });
+        outbound = replay.filter(frame => frame.message.sequence > after);
+        flushOutput();
         this.logger.log('terminal.resumed', { sessionId: id, remoteAddress });
       }
       send({ type: 'cwd', path: currentCwd });
@@ -877,7 +875,7 @@ class TerminalManager {
 
   listSessions(authSessionId) {
     return [...this.sessions.values()].filter(session => session.authSessionId === authSessionId).map(session => ({
-      id: session.id, pid: session.term.pid, cwd: session.cwd, attached: session.attached,
+      id: session.id, pid: session.term.pid, cwd: session.cwd, attached: session.attached, attachmentVersion: session.attachmentVersion,
       remoteAddress: session.remoteAddress, startedAt: session.startedAt.toISOString(),
       reconnectExpiresAt: session.reconnectExpiresAt ? new Date(session.reconnectExpiresAt).toISOString() : null
     }));

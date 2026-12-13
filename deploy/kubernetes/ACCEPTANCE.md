@@ -1,3 +1,16 @@
+# 1.3.2 local acceptance
+
+The release was tested on WSL Ubuntu 26.04 x86_64 with Node.js 22.22.1 as an unprivileged user.
+
+- All 56 Node tests passed, including 15 new cases for terminal takeover, slow replay, oversize paste, concurrent renames, write verification, hard links, encrypted draft revisions and mixed line endings.
+- The Linux smoke test and all seven browser suites passed against the working tree with headless Chromium 158 and against the extracted offline bundle with headless Chromium 140. The tests used separate loopback instances and temporary data.
+- Two pages shared a login and took over a real PTY. The PID stayed the same, the old page sent no termination request, stale requests were rejected and the new page executed a command.
+- Document tests covered an old draft against a newer disk version, explicit merge, a conflicting draft in another window, reloading and renaming during a delayed save, an inconsistent success response and exact mixed-newline CSV edits.
+- PDF.js 6.4.299 compatibility builds rendered both pages of the PDF fixture on both browsers. The previous build failed on Chromium 140 due to a missing Map.getOrInsertComputed method.
+- The offline package passed SHA-256 and runtime compatibility checks. The package used the existing dependencies pruned to production dependencies.
+
+Container, privileged host mode and Kubernetes cluster tests were not run for 1.3.2. The following results apply only to the earlier release.
+
 # 1.3.1 local acceptance
 
 Validated on WSL Ubuntu 24.04, Linux x86_64 with Node.js 24.19.0:

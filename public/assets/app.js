@@ -48,6 +48,7 @@
   const pendingDirectoryRequests = new Map();
   const pendingDirectoryPaths = new Set();
   const pendingFsRequests = new Map();
+  const changingPaths = new Set();
   let preferences = window.WorkbenchPreferences.load();
   let reauthUI = null;
   const selectedEntries = new Set();
@@ -96,6 +97,9 @@
   let draftsEnabled = false;
   let draftVault = '';
   let draftCache = new Map();
+  // Listing a draft does not give this page permission to replace or discard it.
+  const draftRevisions = new Map();
+  const draftOperations = new Map();
   let draftRefreshPromise = null;
   try { bookmarkPaths = JSON.parse(localStorage.getItem('ws-terminal-bookmarks') || '[]').filter(value => typeof value === 'string' && value.startsWith('/')); } catch {}
 
@@ -747,7 +751,7 @@
     setSplitRatio(split, 0.5);
   }
 
-  function closeTab(tabId, force = false) {
+  function closeTab(tabId, force = false, { endTerminal = true } = {}) {
     const tab = tabs.get(tabId);
     if (!tab) {
       return false;
@@ -768,9 +772,11 @@
     if (tab.type === 'terminal') {
       tab.closed = true;
       clearTimeout(tab.reconnectTimer);
-      if (tab.sessionId && !tab.processExited) api(`/api/terminals?id=${encodeURIComponent(tab.sessionId)}`, { method: 'DELETE' }).catch(() => {});
+      const terminate = endTerminal && !tab.processExited && !loggingOut;
+      // A pending takeover only has the previous page's version until ready arrives.
+      if (terminate && tab.hasAttached) endTerminalSession(tab.sessionId, tab.attachmentVersion).catch(() => {});
       tab.resizeObserver.disconnect();
-      if (!tab.processExited && tab.socket && tab.socket.readyState < WebSocket.CLOSING) {
+      if (terminate && tab.socket && tab.socket.readyState < WebSocket.CLOSING) {
         const socket = tab.socket;
         if (socket.readyState === WebSocket.OPEN) {
           try {
@@ -948,12 +954,26 @@
     return copied;
   }
 
+  function endTerminalSession(id, attachmentVersion) {
+    const params = new URLSearchParams({ id });
+    if (attachmentVersion) params.set('attachmentVersion', String(attachmentVersion));
+    return api(`/api/terminals?${params}`, { method: 'DELETE' });
+  }
+
+  function closeTerminalView(terminal) {
+    closeTab(terminal.id, true, { endTerminal: false });
+  }
+
   function terminalUrl(term, terminal) {
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const url = new URL(`${protocol}//${window.location.host}/ws/terminal`);
     url.searchParams.set('cols', String(term.cols || 100));
     url.searchParams.set('rows', String(term.rows || 30));
-    if (terminal.sessionId) { url.searchParams.set('session', terminal.sessionId); url.searchParams.set('after', String(terminal.lastSequence || 0)); }
+    if (terminal.sessionId) {
+      url.searchParams.set('session', terminal.sessionId);
+      url.searchParams.set('after', String(terminal.lastSequence || 0));
+      if (terminal.attachmentVersion) url.searchParams.set('attachmentVersion', String(terminal.attachmentVersion));
+    }
     else if (terminal.startCwd) url.searchParams.set('cwd', terminal.startCwd);
     return url.toString();
   }
@@ -979,7 +999,8 @@
     const terminal = {
       id, groupId: group.id, type: 'terminal', title: `Terminal ${number}`, pane, host, term, fitAddon,
       socket: null, connected: false, closed: false, processExited: false, cwd: '', shell: '', tabEl: null, selectEl: null,
-      resizeObserver: null, sessionId: resume?.id || null, startCwd, lastSequence: 0, reconnectTimer: null, reconnectStartedAt: null, reconnectAttempts: 0
+      resizeObserver: null, sessionId: resume?.id || null, attachmentVersion: resume?.attachmentVersion, hasAttached: false, startCwd,
+      lastSequence: 0, reconnectTimer: null, reconnectStartedAt: null, reconnectAttempts: 0
     };
     tabs.set(id, terminal);
     makeTabChrome(terminal);
@@ -1026,6 +1047,11 @@
     terminal.resizeObserver.observe(host);
     term.onData((data) => {
       if (terminal.socket && terminal.connected && terminal.socket.readyState === WebSocket.OPEN) {
+        // xterm may have added bracketed-paste escape sequences to the clipboard text.
+        if (new TextEncoder().encode(data).length > (config.maxInputBytes || 65536)) {
+          notifyError(new Error('输入超过终端单次限制，未发送，请分段粘贴'));
+          return;
+        }
         terminal.socket.send(JSON.stringify({ type: 'input', data }));
       }
     });
@@ -1061,7 +1087,9 @@
       updateControls();
       requestAnimationFrame(() => fitTerminal(terminal));
     });
-    terminal.socket.addEventListener('message', (event) => handleTerminalMessage(terminal, event));
+    terminal.socket.addEventListener('message', (event) => {
+      if (!terminal.closed && event.target === terminal.socket) handleTerminalMessage(terminal, event);
+    });
     terminal.socket.addEventListener('close', async (event) => {
       terminal.connected = false;
       terminal.socket = null;
@@ -1070,11 +1098,11 @@
         return;
       }
       if (terminal.processExited) {
-        closeTab(terminal.id, true);
+        closeTerminalView(terminal);
         return;
       }
       if (event.reason === 'closed by session manager' || event.reason === 'terminal session expired' || event.reason === 'session attached elsewhere' || event.reason === 'idle timeout' || event.reason === 'maximum duration') {
-        closeTab(terminal.id, true); return;
+        closeTerminalView(terminal); return;
       }
       if (terminal.sessionId && authenticated && !loggingOut) {
         scheduleReconnect(terminal); return;
@@ -1106,11 +1134,13 @@
       return;
     }
     if (message.type === 'output') {
-      if (message.sequence <= terminal.lastSequence) return;
+      if (!Number.isSafeInteger(message.sequence) || message.sequence <= terminal.lastSequence) return;
+      // The same xterm write queue survives a reconnect. Only ACK on the originating socket.
+      const socket = terminal.socket;
+      terminal.lastSequence = message.sequence;
       terminal.term.write(message.data || '', () => {
-        terminal.lastSequence = message.sequence;
-        if (terminal.socket?.readyState === WebSocket.OPEN && Number.isSafeInteger(message.sequence)) {
-          terminal.socket.send(JSON.stringify({ type: 'ack', sequence: message.sequence }));
+        if (terminal.socket === socket && socket.readyState === WebSocket.OPEN) {
+          socket.send(JSON.stringify({ type: 'ack', sequence: message.sequence }));
         }
       });
       return;
@@ -1121,6 +1151,8 @@
     }
     if (message.type === 'ready') {
       terminal.sessionId = message.id;
+      terminal.attachmentVersion = message.attachmentVersion;
+      terminal.hasAttached = true;
       terminal.reconnectStartedAt = null;
       terminal.reconnectAttempts = 0;
       terminal.shell = message.shell || '';
@@ -1161,7 +1193,7 @@
     }
     if (message.type === 'exit') {
       terminal.processExited = true;
-      queueMicrotask(() => closeTab(terminal.id, true));
+      queueMicrotask(() => closeTerminalView(terminal));
     }
   }
 
@@ -1169,15 +1201,19 @@
     if (terminal.closed || loggingOut || !authenticated) return;
     terminal.reconnectStartedAt ||= Date.now();
     if (Date.now() - terminal.reconnectStartedAt > (config.reconnectGraceSeconds || 300) * 1000) {
-      terminal.processExited = true; closeTab(terminal.id, true); setStatus('offline', '终端恢复期限已过'); return;
+      closeTerminalView(terminal); setStatus('offline', '终端恢复期限已过'); return;
     }
     if (focusedTab()?.id === terminal.id) setStatus('pending', '连接中断，正在恢复终端');
     const delay = Math.min(10000, 500 * (2 ** Math.min(terminal.reconnectAttempts++, 5)));
     terminal.reconnectTimer = setTimeout(async () => {
       try {
         const result = await api('/api/terminals');
-        if (!result.sessions.some(session => session.id === terminal.sessionId)) {
-          terminal.processExited = true; closeTab(terminal.id, true); setStatus('offline', '原终端已结束'); return;
+        if (terminal.closed || terminal.socket || loggingOut) return;
+        const current = result.sessions.find(session => session.id === terminal.sessionId);
+        if (!current || current.attachmentVersion !== terminal.attachmentVersion) {
+          closeTerminalView(terminal);
+          setStatus('offline', current ? '终端已由其他页面接管' : '原终端已结束');
+          return;
         }
         openTerminalSocket(terminal);
       } catch (error) {
@@ -1557,27 +1593,57 @@
     tab.draftTimer = setTimeout(() => flushDraft(tab).catch(error => { tab.message = '草稿未备份：' + window.WorkbenchModel.errorText(error); renderFile(tab); }), 350);
   }
 
+  async function queueDraft(path, operation) {
+    const previous = draftOperations.get(path) || Promise.resolve();
+    const pending = previous.catch(() => {}).then(operation);
+    draftOperations.set(path, pending);
+    try { return await pending; }
+    finally { if (draftOperations.get(path) === pending) draftOperations.delete(path); }
+  }
+
   async function flushDraft(tab) {
     clearTimeout(tab.draftTimer);
     if (!draftsEnabled || !authenticated || !tab.dirty || !tab.version) return;
-    const payload = { path: tab.path, content: serializedContent(tab), baseVersion: tab.version };
-    const pending = (tab.draftPending || Promise.resolve()).catch(() => {}).then(() => api('/api/drafts', {
-      method: 'PUT', headers: draftHeaders(), body: JSON.stringify(payload), keepalive: new TextEncoder().encode(payload.content).length < 24000
-    }));
-    tab.draftPending = pending;
-    const result = await pending;
-    draftCache.set(tab.path, { ...payload, ...result });
-    if (tabs.has(tab.id) && tab.dirty && serializedContent(tab) === payload.content) {
+    const payload = { path: tab.path, content: serializedContent(tab), baseVersion: tab.draftBaseVersion || tab.version };
+    const result = await queueDraft(payload.path, async () => {
+      const cached = draftCache.get(payload.path);
+      const expectedRevision = draftRevisions.get(payload.path) || null;
+      // A visibility change during reload can otherwise rotate a revision the next page just loaded.
+      if (expectedRevision && cached?.revision === expectedRevision &&
+          cached.content === payload.content && cached.baseVersion === payload.baseVersion &&
+          Date.parse(cached.expiresAt) > Date.now() + 30000) return cached;
+      const saved = await api('/api/drafts', {
+        method: 'PUT', headers: draftHeaders(),
+        body: JSON.stringify({ ...payload, expectedRevision }),
+        keepalive: new TextEncoder().encode(payload.content).length < 24000
+      });
+      draftRevisions.set(payload.path, saved.revision);
+      draftCache.set(payload.path, { ...payload, ...saved });
+      return saved;
+    });
+    if (tabs.has(tab.id) && tab.path === payload.path && tab.dirty && !tab.draftBaseVersion && serializedContent(tab) === payload.content) {
       tab.message = `未保存 · 加密草稿已备份至 ${new Date(result.expiresAt).toLocaleTimeString()}`; renderFile(tab);
     }
   }
 
-  async function removeDraft(value) {
+  async function removeDraft(value, selectedRevision) {
     const tab = [...tabs.values()].find(tab => tab.type === 'file' && tab.path === value);
-    if (tab) { clearTimeout(tab.draftTimer); await tab.draftPending?.catch(() => {}); }
-    if (!draftVault || (!draftsEnabled && !draftCache.has(value))) return;
-    await api(`/api/drafts?path=${encodeURIComponent(value)}`, { method: 'DELETE', headers: draftHeaders() });
-    draftCache.delete(value);
+    if (tab) clearTimeout(tab.draftTimer);
+    if (!draftVault) return;
+    return queueDraft(value, async () => {
+      const revision = selectedRevision || draftRevisions.get(value);
+      if (!revision) return;
+      try {
+        await api(`/api/drafts?path=${encodeURIComponent(value)}`, {
+          method: 'DELETE', headers: { ...draftHeaders(), 'X-Draft-Revision': revision }
+        });
+      } catch (error) {
+        if (error.status !== 409 || selectedRevision) throw error;
+        // Another page now owns this draft. Its edits must survive this page's save.
+      }
+      draftRevisions.delete(value);
+      draftCache.delete(value);
+    });
   }
 
   async function showDrafts() {
@@ -1597,13 +1663,14 @@
       const row = document.createElement('div'); row.className = 'utility-row';
       const text = document.createElement('span'); text.textContent = `${item.path} · ${new Date(item.expiresAt).toLocaleTimeString()} 到期`;
       row.append(text, actionButton('打开恢复', () => { utilityDialog.close(); const tab = openFile(item.path); tab?.offerDraft?.(); }),
-        actionButton('删除草稿', async () => { await removeDraft(item.path); await showDrafts(); })); utilityBody.append(row);
+        actionButton('删除草稿', async () => { await removeDraft(item.path, item.revision); await showDrafts(); })); utilityBody.append(row);
     }
     if (!draftCache.size) { const empty = document.createElement('p'); empty.textContent = '暂无草稿'; utilityBody.append(empty); }
     utilityActions.append(actionButton('清空草稿', async () => {
       if (await choose('清空草稿', '仅删除当前浏览器的草稿，不修改原文件。', [{ label: '取消', value: false }, { label: '清空', value: true, danger: true }])) {
-        await Promise.all([...tabs.values()].filter(tab => tab.type === 'file').map(tab => { clearTimeout(tab.draftTimer); return tab.draftPending?.catch(() => {}); }));
-        await api('/api/drafts', { method: 'DELETE', headers: draftHeaders() }); draftCache.clear(); await showDrafts();
+        for (const tab of tabs.values()) clearTimeout(tab.draftTimer);
+        await Promise.allSettled(draftOperations.values());
+        await api('/api/drafts', { method: 'DELETE', headers: draftHeaders() }); draftRevisions.clear(); draftCache.clear(); await showDrafts();
       }
     }));
   }
@@ -1616,35 +1683,44 @@
     const text = document.createElement('span'); text.textContent = `发现短期草稿 · ${new Date(draft.updatedAt).toLocaleString()}`;
     notice.append(text, actionButton('恢复草稿', async () => {
       if (tab.dirty && !await choose('恢复草稿', '当前编辑会被草稿替换，磁盘文件不变。', [{ label: '取消', value: false }, { label: '恢复', value: true }])) return;
+      if (tab.loading || tab.saving || tab.pathChanging || tab.path !== draft.path) throw new Error('文件正在变化，请稍后重新打开草稿');
+      draftRevisions.set(tab.path, draft.revision);
       const disk = { content: tab.diskContent, version: tab.version };
-      applyDiskContent(tab, draft.content); tab.diskContent = disk.content;
-      tab.content = editorContentFromDisk(disk.content).content.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
+      clearTimeout(tab.draftTimer);
+      applyEditorContent(tab, draft.content);
       tab.dirty = serializedContent(tab) !== disk.content; tab.error = ''; tab.message = '草稿已恢复，尚未保存';
-      if (draft.baseVersion !== disk.version) { tab.externalContent = disk; tab.message = '草稿基于旧版本，请比较合并后保存'; }
+      tab.draftBaseVersion = draft.baseVersion !== disk.version ? draft.baseVersion : null;
+      if (tab.draftBaseVersion) { tab.externalContent ||= disk; tab.message = '草稿基于旧版本，请比较合并后保存或另存为'; }
       notice.remove(); renderFile(tab);
-    }), actionButton('删除草稿', async () => { await removeDraft(tab.path); notice.remove(); }));
+      if (tab.viewer !== 'text') refreshPreview(tab);
+    }), actionButton('删除草稿', async () => { await removeDraft(tab.path, draft.revision); notice.remove(); }));
     tab.pane.append(notice); tab.draftNotice = notice;
   }
 
   async function showMerge(tab) {
+    if (tab.loading || tab.saving || tab.pathChanging) return;
+    const path = tab.path;
+    const version = tab.version;
     const disk = await api('/api/filesystem/read', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: tab.path }) });
-    if (!tabs.has(tab.id)) return;
-    const localAtOpen = serializedContent(tab);
+    const stillCurrent = () => tabs.has(tab.id) && !tab.loading && !tab.saving && !tab.pathChanging && path === tab.path && version === tab.version;
+    if (!stillCurrent()) return;
+    const localAtOpen = tab.editor.value;
     openUtility(`${tab.path} · 比较与合并`);
     const grid = document.createElement('div'); grid.className = 'merge-workspace';
     const views = [];
-    for (const [label, content, readonly] of [['磁盘内容（只读）', editorContentFromDisk(disk.content).content.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n'), true], ['合并结果', tab.editor.value, false]]) {
+    for (const [label, content, readonly] of [['磁盘内容（只读）', window.WorkbenchModel.parseDocument(disk.content).text, true], ['合并结果', localAtOpen, false]]) {
       const column = document.createElement('section'); const title = document.createElement('h3'); title.textContent = label;
       const view = window.WorkbenchEditor.create(tab.path, label); view.value = content; view.disabled = readonly;
       column.append(title, view); grid.append(column); views.push(view);
     }
     utilityBody.append(grid); utilityCleanup = () => views.forEach(view => view.destroy());
     utilityActions.append(actionButton('取消', () => utilityDialog.close()), actionButton('采用合并结果', () => {
-      if (!tabs.has(tab.id) || serializedContent(tab) !== localAtOpen) throw new Error('编辑内容已变化，请重新打开合并窗口');
+      if (!stillCurrent() || tab.editor.value !== localAtOpen) throw new Error('编辑内容已变化，请重新打开合并窗口');
       const merged = views[1].value;
       applyDiskContent(tab, disk.content); tab.version = disk.version; tab.size = disk.size; tab.modifiedAt = disk.modifiedAt;
-      tab.editor.value = merged; tab.externalContent = null; tab.error = ''; tab.dirty = serializedContent(tab) !== tab.diskContent;
+      tab.editor.value = merged; tab.externalContent = null; tab.error = ''; tab.dirty = merged !== tab.format.text;
       tab.message = '已采用合并结果，尚未保存'; utilityDialog.close(); renderFile(tab); scheduleDraft(tab);
+      if (tab.viewer !== 'text') refreshPreview(tab);
     }, 'primary-button'));
     requestAnimationFrame(() => views.forEach(view => view.remeasure()));
   }
@@ -1674,8 +1750,11 @@
 
   function showFileDiff(fileTab) {
     if (fileTab.loading || !fileTab.version) return;
+    let content;
+    try { content = serializedContent(fileTab); }
+    catch (error) { notifyError(error); return; }
     openUtility(`${fileTab.path} · ${fileTab.externalContent ? '磁盘与编辑内容' : '修改对比'}`);
-    drawDiff(fileTab.externalContent?.content ?? fileTab.diskContent ?? '', serializedContent(fileTab));
+    drawDiff(fileTab.externalContent?.content ?? fileTab.diskContent ?? '', content);
     utilityActions.append(actionButton('返回编辑', () => utilityDialog.close()));
     if (fileTab.dirty && !fileTab.externalContent) utilityActions.append(actionButton('保存', () => { utilityDialog.close(); saveFile(fileTab); }, 'primary-button'));
     if (fileTab.externalContent) utilityActions.append(actionButton('重新读取磁盘文件', () => { utilityDialog.close(); requestFile(fileTab); }));
@@ -1683,6 +1762,7 @@
   }
 
   async function showHistory(fileTab) {
+    if (fileTab.loading || fileTab.saving || fileTab.pathChanging || !fileTab.version) return;
     const result = await api(`/api/filesystem/history?path=${encodeURIComponent(fileTab.path)}`);
     openUtility(`${fileTab.path} · 历史版本`);
     if (!result.items.length) { const empty = document.createElement('p'); empty.textContent = '暂无历史版本'; utilityBody.append(empty); }
@@ -1694,13 +1774,20 @@
         openUtility(`${fileTab.path} · 历史与当前内容`); drawDiff(snapshot.content, serializedContent(fileTab));
         utilityActions.append(actionButton('历史列表', () => showHistory(fileTab)));
       }), actionButton('恢复', async () => {
+        if (!tabs.has(fileTab.id) || fileTab.loading || fileTab.saving || fileTab.pathChanging || item.path !== fileTab.path) throw new Error('文件状态已变化，请重新打开历史版本');
         if (!window.confirm(`恢复 ${fileTab.path} 到这个版本？${fileTab.dirty ? '未保存的编辑将被放弃。' : ''}`)) return;
-        const restored = await api('/api/filesystem/restore', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ path: fileTab.path, id: item.id, expectedVersion: fileTab.version }) });
-        applyDiskContent(fileTab, restored.content); fileTab.version = restored.version; fileTab.modifiedAt = restored.modifiedAt;
-        fileTab.size = restored.size; fileTab.dirty = false; fileTab.error = ''; fileTab.externalContent = null; fileTab.message = '已恢复历史版本';
-        await removeDraft(fileTab.path); fileTab.draftNotice?.remove();
-        renderFile(fileTab); invalidateDirectory(dirname(fileTab.path)); utilityDialog.close();
+        fileTab.saving = true; renderFile(fileTab);
+        try {
+          const restored = await api('/api/filesystem/restore', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ path: fileTab.path, id: item.id, expectedVersion: fileTab.version }), signal: AbortSignal.timeout(12000) });
+          if (!tabs.has(fileTab.id)) return;
+          if (restored.path !== fileTab.path || typeof restored.content !== 'string' || !restored.version || restored.size !== item.size) throw new Error('未能确认恢复结果，请与磁盘内容比较');
+          applyDiskContent(fileTab, restored.content); fileTab.version = restored.version; fileTab.modifiedAt = restored.modifiedAt;
+          fileTab.size = restored.size; fileTab.dirty = false; fileTab.error = ''; fileTab.externalContent = null; fileTab.message = '已恢复历史版本';
+          await removeDraft(fileTab.path).catch(notifyError); fileTab.draftNotice?.remove();
+          invalidateDirectory(dirname(fileTab.path)); utilityDialog.close();
+          if (fileTab.viewer !== 'text') refreshPreview(fileTab);
+        } finally { fileTab.saving = false; if (tabs.has(fileTab.id)) renderFile(fileTab); }
       }));
       utilityBody.append(row);
     }
@@ -1711,20 +1798,24 @@
     externalCheckActive = true;
     try {
       for (const fileTab of [...tabs.values()].filter(tab => tab.type === 'file' && !tab.loading && !tab.saving && tab.version)) {
+        const { path, version } = fileTab;
+        const stillCurrent = () => tabs.has(fileTab.id) && fileTab.path === path && fileTab.version === version && !fileTab.saving && !fileTab.loading && !fileTab.pathChanging;
+        if (!stillCurrent()) continue;
         try {
           const metadata = await api(`/api/filesystem/stat?path=${encodeURIComponent(fileTab.path)}`);
-          if (!tabs.has(fileTab.id) || fileTab.saving || fileTab.loading) continue;
+          if (!stillCurrent()) continue;
           if (metadata.size === fileTab.size && metadata.modifiedAt === fileTab.modifiedAt) continue;
           const disk = await api('/api/filesystem/read', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: fileTab.path }) });
-          if (!tabs.has(fileTab.id) || fileTab.saving || fileTab.loading) continue;
+          if (!stillCurrent() || disk.path !== path) continue;
           if (disk.version === fileTab.version) { fileTab.modifiedAt = disk.modifiedAt; continue; }
           if (!fileTab.dirty) {
             applyDiskContent(fileTab, disk.content); fileTab.version = disk.version; fileTab.size = disk.size; fileTab.modifiedAt = disk.modifiedAt;
             fileTab.message = '已更新磁盘内容'; fileTab.error = ''; fileTab.externalContent = null;
+            if (fileTab.viewer !== 'text') refreshPreview(fileTab);
           } else { fileTab.externalContent = disk; fileTab.message = '磁盘内容已更新，有未保存的修改'; }
           renderFile(fileTab);
         } catch (error) {
-          if (error.status === 404 && tabs.has(fileTab.id)) { fileTab.message = '文件已从磁盘删除'; renderFile(fileTab); }
+          if (error.status === 404 && stillCurrent()) { fileTab.message = '文件已从磁盘删除'; renderFile(fileTab); }
         }
       }
     } finally { externalCheckActive = false; }
@@ -1867,8 +1958,8 @@
         const current = fresh.sessions.find(item => item.id === session.id);
         if (!current) { await showSessions(); throw new Error('原终端已结束，未创建新进程'); }
         if (current.attached && !await choose('接管终端', `PID ${session.pid} · ${session.cwd}。原页面的连接将关闭，但不会结束进程。`, [{ label: '取消', value: false }, { label: '接管', value: true }])) return;
-        utilityDialog.close(); createTerminal(focusedGroup(), session);
-      }), actionButton('结束', async () => { await api(`/api/terminals?id=${encodeURIComponent(session.id)}`, { method: 'DELETE' }); await showSessions(); }, 'danger-button'));
+        utilityDialog.close(); createTerminal(focusedGroup(), current);
+      }), actionButton('结束', async () => { await endTerminalSession(session.id, session.attachmentVersion); await showSessions(); }, 'danger-button'));
       utilityBody.append(row);
     }
   }
@@ -1969,8 +2060,35 @@
     deleteDialog.showModal();
   }
 
+  function containsPath(parent, path) {
+    return path === parent || path.startsWith(`${parent}/`);
+  }
+
+  // Keep both directions of the race safe, even if the modal closes early.
+  function beginPathChange(paths) {
+    const affected = [...tabs.values()].filter(tab => tab.type === 'file' && paths.some(path => containsPath(path, tab.path)));
+    if (affected.some(tab => tab.loading || tab.saving || tab.pathChanging) ||
+        paths.some(path => [...changingPaths].some(other => containsPath(path, other) || containsPath(other, path)))) return null;
+    for (const path of paths) changingPaths.add(path);
+    for (const tab of affected) { tab.pathChanging = true; renderFile(tab); }
+    return () => {
+      for (const path of paths) changingPaths.delete(path);
+      for (const tab of affected) {
+        tab.pathChanging = false;
+        if (tabs.has(tab.id)) renderFile(tab);
+      }
+    };
+  }
+
   function sendMutation(operation, path, name = '') {
     if (!authenticated) {
+      return false;
+    }
+    const changesPath = operation === 'rename' || operation === 'delete';
+    const finish = changesPath ? beginPathChange([path]) : null;
+    if (changesPath && !finish) {
+      const errorEl = operation === 'delete' ? deleteDialogError : entryDialogError;
+      errorEl.textContent = '相关文件正在读取、保存或移动，请稍后重试';
       return false;
     }
     const requestId = `fs-${++fsRequestCounter}`;
@@ -1985,8 +2103,9 @@
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ operation, path, name }), signal: AbortSignal.timeout(10000)
     }).then(payload => {
-      receiveMutation({ requestId, ...payload }, 'filesystem');
-    }).catch((error) => receiveFsError({ requestId, error: window.WorkbenchModel.errorText(error), status: error.status }, 'filesystem'));
+      receiveMutation({ ...payload, requestId }, 'filesystem');
+    }).catch((error) => receiveFsError({ requestId, error: window.WorkbenchModel.errorText(error), status: error.status }, 'filesystem'))
+      .finally(() => finish?.());
     return true;
   }
 
@@ -2001,7 +2120,7 @@
     }
   }
 
-  function updateOpenPaths(oldPath, newPath) {
+  function updateOpenPaths(oldPath, newPath, moveDraft = true) {
     for (const tab of tabs.values()) {
       if (tab.type !== 'file' || (tab.path !== oldPath && !tab.path.startsWith(`${oldPath}/`))) {
         continue;
@@ -2017,7 +2136,9 @@
       tab.editor.setPath?.(tab.path);
       if (tab.viewer !== 'text') refreshPreview(tab);
       const close = tab.tabEl.querySelector('.tab-close'); close.title = `关闭 ${tab.title}`; close.setAttribute('aria-label', close.title);
-      if (draftsEnabled) removeDraft(previous).then(() => { if (tab.dirty) scheduleDraft(tab); }).catch(notifyError);
+      if (moveDraft && draftsEnabled && authenticated && tab.dirty && tab.version) {
+        flushDraft(tab).then(() => removeDraft(previous)).catch(notifyError);
+      }
     }
   }
 
@@ -2077,33 +2198,27 @@
     return `${(bytes / 1048576).toFixed(1)} MB`;
   }
 
-  function editorContentFromDisk(content) {
-    if (content.endsWith('\r\n')) {
-      return { content: content.slice(0, -2), finalNewline: '\r\n' };
-    }
-    if (content.endsWith('\n')) {
-      return { content: content.slice(0, -1), finalNewline: '\n' };
-    }
-    return { content, finalNewline: '' };
+  function applyEditorContent(fileTab, content) {
+    fileTab.format = window.WorkbenchModel.parseDocument(content);
+    if (fileTab.editor.value === fileTab.format.text) return;
+    fileTab.applyingContent = true;
+    try { fileTab.editor.value = fileTab.format.text; }
+    finally { fileTab.applyingContent = false; }
   }
 
   function applyDiskContent(fileTab, content) {
-    const display = editorContentFromDisk(content);
-    fileTab.bom = display.content.startsWith('\uFEFF') ? '\uFEFF' : '';
-    fileTab.lineEnding = content.includes('\r\n') ? '\r\n' : '\n';
     fileTab.diskContent = content;
-    fileTab.content = display.content.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
-    fileTab.finalNewline = display.finalNewline;
-    fileTab.applyingContent = true;
-    fileTab.editor.value = fileTab.content;
-    fileTab.applyingContent = false;
+    fileTab.draftBaseVersion = null;
+    applyEditorContent(fileTab, content);
   }
 
   function serializedContent(fileTab) {
-    return `${fileTab.bom || ''}${fileTab.editor.value.replace(/\r\n/g, '\n').replace(/\n/g, fileTab.lineEnding || '\n')}${fileTab.finalNewline}`;
+    return window.WorkbenchModel.serializeDocument(fileTab.format, fileTab.editor.value, window.WorkbenchEditor.diffLines);
   }
 
   function renderFile(fileTab) {
+    const busy = fileTab.loading || fileTab.saving || fileTab.pathChanging;
+    fileTab.reloadButton.disabled = Boolean(busy);
     if (fileTab.previewOnly) { fileTab.editor.hidden = true; fileTab.statusEl.hidden = true; fileTab.saveButton.disabled = true; fileTab.metaEl.textContent = formatBytes(fileTab.size); return; }
     fileTab.editor.hidden = fileTab.loading || Boolean(fileTab.error && !fileTab.version);
     if (fileTab.viewer !== 'text') fileTab.editor.hidden = true;
@@ -2112,14 +2227,14 @@
     fileTab.statusEl.hidden = fileTab.viewer !== 'text' || !fileTab.editor.hidden;
     fileTab.statusEl.className = `file-status${fileTab.error ? ' error' : ''}`;
     fileTab.statusEl.textContent = fileTab.loading ? '正在读取文件' : fileTab.error;
-    fileTab.editor.disabled = fileTab.loading || fileTab.saving;
-    fileTab.saveButton.disabled = fileTab.loading || fileTab.saving || !fileTab.dirty;
+    fileTab.editor.disabled = Boolean(busy);
+    fileTab.saveButton.disabled = busy || !fileTab.dirty;
     fileTab.saveButton.textContent = fileTab.saving ? '保存中' : '保存';
     fileTab.saveButton.classList.toggle('dirty', fileTab.dirty);
     fileTab.selectEl?.classList.toggle('dirty', fileTab.dirty);
     fileTab.metaEl.textContent = fileTab.loading || !fileTab.version
       ? ''
-      : [formatBytes(fileTab.size), fileTab.lineEnding === '\r\n' ? 'CRLF' : 'LF', fileTab.bom ? 'UTF-8 BOM' : 'UTF-8'].filter(Boolean).join(' · ');
+      : [formatBytes(fileTab.size), fileTab.format.mixed ? '混合换行' : { '\r\n': 'CRLF', '\n': 'LF', '\r': 'CR' }[fileTab.format.lineEnding], fileTab.format.bom ? 'UTF-8 BOM' : 'UTF-8'].join(' · ');
     fileTab.messageEl.hidden = !fileTab.message;
     fileTab.messageEl.textContent = fileTab.message;
     fileTab.messageEl.classList.toggle('error', Boolean(fileTab.error));
@@ -2132,6 +2247,7 @@
   }
 
   function requestFile(fileTab, discardDirty = false) {
+    if (fileTab.saving || fileTab.pathChanging) return;
     if (fileTab.previewOnly) { refreshPreview(fileTab); return; }
     if (!authenticated) {
       fileTab.loading = false;
@@ -2143,7 +2259,7 @@
       return;
     }
     for (const [requestId, request] of pendingFsRequests) {
-      if (request.tabId === fileTab.id) {
+      if (request.kind === 'read' && request.tabId === fileTab.id) {
         clearTimeout(request.timeout);
         pendingFsRequests.delete(requestId);
       }
@@ -2167,16 +2283,24 @@
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ path: fileTab.path }), signal: AbortSignal.timeout(10000)
     }).then(payload => {
-      receiveFile({ requestId, ...payload }, 'filesystem');
+      receiveFile({ ...payload, requestId }, 'filesystem');
     }).catch((error) => receiveFsError({ requestId, error: window.WorkbenchModel.errorText(error), status: error.status }, 'filesystem'));
   }
 
   async function saveFile(fileTab) {
-    if (!authenticated || fileTab.loading || fileTab.saving || !fileTab.dirty) {
+    if (!authenticated || fileTab.loading || fileTab.saving || fileTab.pathChanging || !fileTab.dirty) {
       if (!authenticated) notifyError(Object.assign(new Error('未登录，编辑内容已保留'), { status: 401 }));
       return false;
     }
-    const content = serializedContent(fileTab);
+    let content;
+    try {
+      if (fileTab.draftBaseVersion || fileTab.externalContent) throw new Error('磁盘版本已变化，请比较并合并后保存或另存为');
+      content = serializedContent(fileTab);
+    } catch (error) {
+      fileTab.message = fileTab.error = error.message;
+      renderFile(fileTab);
+      return false;
+    }
     const size = new TextEncoder().encode(content).length;
     if (size > config.maxFileBytes) {
       fileTab.error = `文件超过 ${formatBytes(config.maxFileBytes)} 的保存限制`;
@@ -2198,21 +2322,26 @@
         renderFile(fileTab);
       }
     }, 12000);
-    pendingFsRequests.set(requestId, { kind: 'write', tabId: fileTab.id, terminalId: 'filesystem', path: fileTab.path, timeout });
+    const path = fileTab.path;
+    const version = fileTab.version;
+    pendingFsRequests.set(requestId, { kind: 'write', tabId: fileTab.id, terminalId: 'filesystem', path, content, text: fileTab.editor.value, timeout });
     return api('/api/filesystem/write', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ path: fileTab.path, content, expectedVersion: fileTab.version }), signal: AbortSignal.timeout(12000)
     }).then(async payload => {
-      if (!pendingFsRequests.has(requestId)) return false;
-      receiveSavedFile({ requestId, ...payload }, 'filesystem');
+      if (!receiveSavedFile({ ...payload, requestId }, 'filesystem')) return false;
       await removeDraft(fileTab.path).catch(notifyError);
       return !fileTab.dirty;
     }).catch(async error => {
+      if (!pendingFsRequests.has(requestId)) return false;
       receiveFsError({ requestId, error: window.WorkbenchModel.errorText(error), status: error.status }, 'filesystem');
       if (error.status === 409 && tabs.has(fileTab.id)) {
-        fileTab.externalContent = await api('/api/filesystem/read', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: fileTab.path }) }).catch(() => null);
-        renderFile(fileTab);
+        const disk = await api('/api/filesystem/read', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path }) }).catch(() => null);
+        if (disk && tabs.has(fileTab.id) && fileTab.path === path && fileTab.version === version && fileTab.dirty && !fileTab.saving && !fileTab.loading) {
+          fileTab.externalContent = disk;
+          renderFile(fileTab);
+        }
       }
       return false;
     });
@@ -2223,12 +2352,13 @@
     if (!pending || pending.terminalId !== terminalId || pending.kind !== 'read') {
       return;
     }
-    clearTimeout(pending.timeout);
-    pendingFsRequests.delete(message.requestId);
     const fileTab = tabs.get(pending.tabId);
-    if (!fileTab || fileTab.type !== 'file' || message.path !== fileTab.path || typeof message.content !== 'string') {
+    if (pending.path !== fileTab?.path || message.path !== pending.path || typeof message.content !== 'string' || !message.version) {
+      receiveFsError({ requestId: message.requestId, error: '未能确认文件读取结果，请重新读取' }, terminalId);
       return;
     }
+    clearTimeout(pending.timeout);
+    pendingFsRequests.delete(message.requestId);
     fileTab.loading = false;
     fileTab.error = '';
     fileTab.message = '';
@@ -2249,18 +2379,18 @@
     if (!pending || pending.terminalId !== terminalId || pending.kind !== 'write') {
       return;
     }
+    const fileTab = tabs.get(pending.tabId);
+    if (pending.path !== fileTab?.path || fileTab.editor.value !== pending.text ||
+        !window.WorkbenchModel.matchesWriteResult(message, pending.path, pending.content)) {
+      receiveFsError({ requestId: message.requestId, error: '未能确认保存结果，已保留本地修改，请与磁盘内容比较' }, terminalId);
+      return false;
+    }
     clearTimeout(pending.timeout);
     pendingFsRequests.delete(message.requestId);
-    const fileTab = tabs.get(pending.tabId);
-    if (!fileTab || fileTab.type !== 'file' || message.path !== fileTab.path) {
-      return;
-    }
     fileTab.saving = false;
     fileTab.error = '';
     fileTab.message = '已保存';
-    applyDiskContent(fileTab, typeof message.content === 'string'
-      ? message.content
-      : `${fileTab.editor.value}${fileTab.finalNewline}`);
+    applyDiskContent(fileTab, message.content);
     fileTab.dirty = false;
     fileTab.size = Number(message.size) || 0;
     fileTab.modifiedAt = typeof message.modifiedAt === 'string' ? message.modifiedAt : '';
@@ -2270,6 +2400,7 @@
     renderFile(fileTab);
     invalidateDirectory(dirname(fileTab.path));
     if (fileTab.viewer !== 'text') refreshPreview(fileTab);
+    return true;
   }
 
   function receiveFsError(message, terminalId) {
@@ -2307,6 +2438,10 @@
       if (viewer !== 'auto') setFileViewer(existing, viewer);
       return existing;
     }
+    if ([...changingPaths].some(path => containsPath(path, filePath))) {
+      notifyError(new Error('文件路径正在变化，请稍后重试'));
+      return;
+    }
     const group = focusedGroup() || groups.values().next().value;
     const id = `tab-${++tabCounter}`;
     const pane = document.createElement('section');
@@ -2342,17 +2477,19 @@
     group.panes.append(pane);
     const fileTab = {
       id, groupId: group.id, type: 'file', title: basename(filePath), path: filePath, terminalId,
-      pane, editor, statusEl: status, messageEl: message, pathEl, metaEl: meta, saveButton: save,
-      content: '', finalNewline: '', size: 0, modifiedAt: '', version: '', loading: true, saving: false, dirty: false,
+      pane, editor, statusEl: status, messageEl: message, pathEl, metaEl: meta, saveButton: save, reloadButton: reload,
+      format: null, draftBaseVersion: null, size: 0, modifiedAt: '', version: '', loading: true, saving: false, dirty: false, pathChanging: false,
       error: '', message: '', tabEl: null, selectEl: null, viewer: 'text', languageOverride: 'auto', previewOnly: ['image', 'pdf'].includes(window.WorkbenchPreview.kind(filePath))
     };
     tabs.set(id, fileTab);
     makeTabChrome(fileTab);
     editor.addEventListener('editor-change', () => {
       if (fileTab.applyingContent) return;
-      fileTab.dirty = serializedContent(fileTab) !== fileTab.diskContent;
+      // Avoid computing a line diff on every keystroke. A restored draft may also
+      // differ in formatting, so keep it pending until the user saves or discards it.
+      fileTab.dirty = fileTab.editor.value !== fileTab.format.text || fileTab.format.source !== fileTab.diskContent;
       fileTab.error = '';
-      fileTab.message = fileTab.dirty ? '未保存' : '';
+      fileTab.message = fileTab.draftBaseVersion ? '草稿基于旧版本，请比较合并后保存或另存为' : fileTab.dirty ? '未保存' : '';
       renderFile(fileTab);
       scheduleDraft(fileTab);
       if (fileTab.viewer !== 'text') { clearTimeout(fileTab.previewTimer); fileTab.previewTimer = setTimeout(() => refreshPreview(fileTab), 250); }
@@ -2558,6 +2695,9 @@
     const label = { copy: '复制', move: '移动', duplicate: '创建副本', delete: '删除' }[operation];
     const detail = `${paths.join('\n')}${operation === 'copy' || operation === 'move' ? `\n→ ${destination}` : ''}${operation === 'delete' ? '\n目录必须为空。' : '\n同名目标不会被覆盖。'}${affected.some(tab => tab.dirty) ? '\n包含未保存的文件；复制读取磁盘内容，删除将放弃编辑。' : ''}`;
     if (!await choose(`确认${label} ${paths.length} 项`, detail, [{ label: '取消', value: false }, { label: `确认${label}`, value: true, danger: operation === 'delete' }])) return;
+    const changesPath = operation === 'move' || operation === 'delete';
+    const finish = changesPath ? beginPathChange(paths) : null;
+    if (changesPath && !finish) { notifyError(new Error('相关文件正在读取、保存或移动，请稍后重试')); return; }
     batchBusy = true; updateSelectionControls();
     openUtility(`${label}结果`); utilityBody.textContent = '正在处理…';
     const resultHost = document.createElement('div'); utilityBody.replaceChildren(resultHost);
@@ -2581,7 +2721,7 @@
       }
       scheduleWorkspaceSave();
     } catch (error) { const row = document.createElement('p'); row.className = 'error'; row.textContent = window.WorkbenchModel.errorText(error); resultHost.append(row); }
-    finally { batchBusy = false; renderDirectoryTree(); }
+    finally { finish?.(); batchBusy = false; renderDirectoryTree(); }
   }
 
   function renderBreadcrumbs() {
@@ -2630,22 +2770,27 @@
   }
 
   function saveFileAs(tab = focusedTab()) {
-    if (!authenticated || tab?.type !== 'file' || tab.loading || tab.saving || !tab.version) return;
+    if (!authenticated || tab?.type !== 'file' || tab.loading || tab.saving || tab.pathChanging || !tab.version) return;
     inputAction('另存为', '新文件的完整路径', tab.path, async value => {
       const target = normalizePath(value);
       if (!target || target === '/' || target === tab.path) throw new Error('请输入不同的绝对文件路径');
       if ([...tabs.values()].some(other => other.id !== tab.id && other.path === target)) throw new Error('目标文件已在其他标签中打开');
       if (!tabs.has(tab.id)) throw new Error('原文件标签已关闭');
+      if (tab.saving || tab.loading || tab.pathChanging) throw new Error('文件正在变化，请稍后重试');
       const original = tab.path; const content = serializedContent(tab);
+      const finish = beginPathChange([target]);
+      if (!finish) throw new Error('目标文件正在变化，请稍后重试');
       tab.saving = true; renderFile(tab);
       try {
-        const result = await api('/api/filesystem/save-as', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: target, content }) });
-        updateOpenPaths(original, target);
+        const result = await api('/api/filesystem/save-as', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: target, content }), signal: AbortSignal.timeout(12000) });
+        if (!tabs.has(tab.id)) return;
+        if (!window.WorkbenchModel.matchesWriteResult(result, target, content) || serializedContent(tab) !== content) throw new Error('未能确认另存结果，已保留原标签和本地修改，请检查目标文件');
+        updateOpenPaths(original, target, false);
         applyDiskContent(tab, result.content); tab.version = result.version; tab.size = result.size; tab.modifiedAt = result.modifiedAt;
         tab.dirty = false; tab.externalContent = null; tab.error = ''; tab.message = '已另存为';
         tab.draftNotice?.remove(); clearTimeout(tab.draftTimer); await removeDraft(original).catch(notifyError);
         invalidateDirectory(dirname(target)); scheduleWorkspaceSave();
-      } finally { tab.saving = false; renderFile(tab); }
+      } finally { finish(); tab.saving = false; if (tabs.has(tab.id)) renderFile(tab); }
     });
   }
 

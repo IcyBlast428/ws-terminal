@@ -84,7 +84,6 @@ export function installFileTools(tab: FileTab, toolbar: HTMLElement, feedback: H
   download.classList.add('file-download');
   const more = iconButton('more', '更多文件操作', () => showFileActions(tab));
   more.setAttribute('aria-haspopup', 'dialog');
-  more.classList.add('file-more');
   reloadButton.replaceChildren(WorkbenchIcons('refresh'));
   reloadButton.addEventListener('click', () => requestFile(tab));
   toolbar.append(address);

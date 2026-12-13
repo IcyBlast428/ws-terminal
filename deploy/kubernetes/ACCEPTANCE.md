@@ -1,3 +1,12 @@
+# 1.7.1 local acceptance
+
+The clean build ran on WSL Ubuntu 26.04 x86_64 with Node.js 22.22.1. Tests ran on isolated loopback ports as an unprivileged user.
+
+- TypeScript and cycle checks passed for 58 browser and 26 server modules. All 105 Node tests passed with the directory and backup benchmarks enabled.
+- A build removed a stale hashed JavaScript chunk and preserved an unrelated file and a symbolic link. The generated workbench loaded 469,283 initial JavaScript bytes across six modules.
+- Linux PTY and HTTP checks and 13 Chromium suites passed. The settings regression verified that an old editor font size is read on first use and subsequent changes are saved in the current preferences.
+- Mobile checks used Chromium viewport and touch emulation. This run did not cover physical mobile devices, container images or a Kubernetes cluster.
+
 # 1.7.0 local acceptance
 
 The clean build ran on WSL Ubuntu 26.04 x86_64 with Node.js 22.22.1. The tests used disposable loopback services running as an unprivileged user.

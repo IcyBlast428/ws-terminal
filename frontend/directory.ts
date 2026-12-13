@@ -1,6 +1,6 @@
 import { statusOf } from './http.js';
 import type { FileQueries, DirectoryEntry } from '../shared/filesystem.js';
-import { byId, cwdPathEl, pathInput, treeContextMenu, treeFilter } from './dom.js';
+import { byId, pathInput, treeContextMenu, treeFilter } from './dom.js';
 import { clearHistory, historyTarget, recordVisit, showLocations } from './directory-history.js';
 import { showPanel } from './sidebar.js';
 import { WorkbenchIcons } from './icons.js';
@@ -493,8 +493,6 @@ function setCurrentDirectory(target: string, step?: -1 | 1) {
   recordVisit(target, step);
   explorer.currentCwd = target;
   finishPathEditing();
-  cwdPathEl.textContent = target;
-  cwdPathEl.title = target;
 }
 
 export function navigateDirectory(value: string) {

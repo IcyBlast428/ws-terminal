@@ -5,12 +5,10 @@ export function byId<T extends HTMLElement = HTMLElement>(id: string): T {
 }
 
 export const statusDot = byId('statusDot');
-export const titleEl = byId('title');
 export const metaEl = byId('meta');
 export const connectButton = byId<HTMLButtonElement>('connectButton');
 export const disconnectButton = byId<HTMLButtonElement>('disconnectButton');
 export const logoutButton = byId<HTMLButtonElement>('logoutButton');
-export const cwdPathEl = byId('cwdPath');
 export const directoryTreeEl = byId('directoryTree');
 export const refreshTreeButton = byId<HTMLButtonElement>('refreshTreeButton');
 export const createFileButton = byId<HTMLButtonElement>('createFileButton');

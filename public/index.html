@@ -5,15 +5,15 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>WSTerm</title>
     <link rel="stylesheet" href="/vendor/xterm.css" />
-    <link rel="stylesheet" href="/assets/app.css?v=1.7.0" />
-    <link rel="stylesheet" href="/assets/workbench-extra.css?v=1.7.0" />
-    <link rel="stylesheet" href="/assets/shell.css?v=1.7.0" />
-    <link rel="stylesheet" href="/assets/explorer.css?v=1.7.0" />
-    <link rel="stylesheet" href="/assets/editor-tools.css?v=1.7.0" />
-    <link rel="stylesheet" href="/assets/sessions.css?v=1.7.0" />
-    <link rel="stylesheet" href="/assets/tabs.css?v=1.7.0" />
-    <link rel="stylesheet" href="/assets/terminal-search.css?v=1.7.0" />
-    <link rel="stylesheet" href="/assets/picker.css?v=1.7.0" />
+    <link rel="stylesheet" href="/assets/app.css?v=1.7.1" />
+    <link rel="stylesheet" href="/assets/workbench-extra.css?v=1.7.1" />
+    <link rel="stylesheet" href="/assets/shell.css?v=1.7.1" />
+    <link rel="stylesheet" href="/assets/explorer.css?v=1.7.1" />
+    <link rel="stylesheet" href="/assets/editor-tools.css?v=1.7.1" />
+    <link rel="stylesheet" href="/assets/sessions.css?v=1.7.1" />
+    <link rel="stylesheet" href="/assets/tabs.css?v=1.7.1" />
+    <link rel="stylesheet" href="/assets/terminal-search.css?v=1.7.1" />
+    <link rel="stylesheet" href="/assets/picker.css?v=1.7.1" />
   </head>
   <body>
     <main class="shell-page">
@@ -25,7 +25,6 @@
             <span id="hostDot"></span><span id="nodeName">连接中</span>
             <span class="identity-chip"><span data-icon="shield"></span><span id="nodeUser"></span></span>
           </button>
-          <span id="nodeIdentity" hidden></span><span id="title" hidden></span>
         </div>
         <button id="commandButton" class="quick-open" aria-label="命令面板" title="快速打开文件、标签或命令 (Ctrl+Shift+P)">
           <span data-icon="search"></span><span class="quick-label">快速打开</span><kbd>Ctrl ⇧ P</kbd>
@@ -72,7 +71,6 @@
               <button id="cancelPair" class="icon-button" aria-label="取消上下分屏" title="取消上下分屏" data-icon="close"></button>
             </div>
             <div class="explorer-header">
-              <span id="cwdPath" hidden>等待连接</span>
               <div class="directory-nav" role="group" aria-label="目录导航">
                 <button type="button" class="icon-button" id="directoryBack" aria-label="后退" title="后退" data-icon="arrow-left" disabled></button>
                 <button type="button" class="icon-button" id="directoryForward" aria-label="前进" title="前进" data-icon="arrow-right" disabled></button>
@@ -208,6 +206,6 @@
         </div>
       </form>
     </dialog>
-    <script type="module" src="/assets/app.bundle.js?v=1.7.0"></script>
+    <script type="module" src="/assets/app.bundle.js?v=1.7.1"></script>
   </body>
 </html>

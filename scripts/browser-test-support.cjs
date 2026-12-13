@@ -44,7 +44,7 @@ module.exports = {
   async waitForIdentity(page) {
     const user = process.env.WS_TERMINAL_TEST_USER || 'root';
     await page.waitForFunction(
-      (expected) => document.querySelector('#nodeIdentity')?.textContent.split(' · ').includes(expected),
+      (expected) => document.querySelector('#nodeUser')?.textContent === expected,
       user
     );
   },

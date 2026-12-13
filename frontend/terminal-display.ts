@@ -62,10 +62,5 @@ export function setTerminalFontSize(value: number) {
   for (const terminal of terminalTabs()) {
     terminal.term.options.fontSize = appearance.terminalFontSize;
   }
-  try {
-    localStorage.setItem('ws-terminal-font-size', String(appearance.terminalFontSize));
-  } catch {
-    // Font size persistence is optional.
-  }
   scheduleFitAllVisibleTerminals();
 }

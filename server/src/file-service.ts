@@ -13,8 +13,6 @@ import { fingerprint, verifyTarget, verifyContents } from './file-integrity';
 import { physicalPath } from './filesystem-context';
 import { normalizeDirectoryPath, readTextFile, writeTextFile } from './filesystem';
 
-export { fingerprint };
-
 type FileConfig = Pick<
   Config,
   | 'maxFileBytes'
@@ -26,7 +24,7 @@ type FileConfig = Pick<
   | 'backupDir'
 >;
 
-export function validPath(value: unknown): string {
+function validPath(value: unknown): string {
   const result = normalizeDirectoryPath(value);
   if (!result) throw Object.assign(new Error('Invalid path'), { code: 'EINVAL' });
   return result;

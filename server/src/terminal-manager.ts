@@ -9,9 +9,6 @@ import type { Logger } from './logger';
 import { sanitizedEnvironment } from './env-file';
 import { clamp, TerminalSession } from './terminal-session';
 
-export { parseClientMessage } from './terminal-protocol';
-export { terminateProcessGroup } from './terminal-session';
-
 function resolveCwd(cwd: string) {
   try {
     if (cwd && fs.statSync(cwd).isDirectory()) {

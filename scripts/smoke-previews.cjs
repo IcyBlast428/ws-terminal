@@ -39,6 +39,7 @@ async function main() {
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false); await page.setViewportSize({ width: 1440, height: 900 });
     await page.getByRole('textbox', { name: '访问令牌', exact: true }).fill('invalid-test-token'); await page.getByRole('button', { name: '登录', exact: true }).click();
     await page.getByRole('alert').filter({ hasText: '访问令牌不正确' }).waitFor(); assert.equal(await page.locator('#tokenInput').inputValue(), '');
+    await page.evaluate(() => localStorage.setItem('ws-terminal-file-font-size', '15'));
     await page.getByRole('textbox', { name: '访问令牌', exact: true }).fill(token); await page.getByRole('button', { name: '登录', exact: true }).click();
     await page.waitForURL(url => url.pathname === '/'); await waitForIdentity(page);
     assert.equal(await page.locator('#tokenInput').count(), 0); assert.equal(await page.locator('.terminal-pane').count(), 0);
@@ -53,6 +54,7 @@ async function main() {
     assert.equal((await context.request.get(`${baseURL}/api/filesystem/preview?path=${encodeURIComponent(fixture + '/sample.pdf')}`, { headers: { Origin: 'https://untrusted.invalid' } })).status(), 403);
     await navigateFiles(page, fixture);
     await open('note.txt'); await editor().waitFor();
+    assert.equal(await page.locator('.file-pane.active .file-editor').evaluate(el => el.style.fontSize), '15px');
     await settings('外观'); await page.getByLabel('主题', { exact: true }).selectOption('light'); assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
     assert.ok(await page.locator('.file-explorer').evaluate(element => {
       const rgb = getComputedStyle(element).backgroundColor.match(/[0-9]+/g);
@@ -61,6 +63,10 @@ async function main() {
     await page.getByRole('tab', { name: '编辑器', exact: true }).click(); await page.getByLabel('编辑器字号', { exact: true }).fill('17'); await page.getByLabel('编辑器字号', { exact: true }).press('Tab');
     await page.getByLabel('自动换行', { exact: true }).check(); await page.getByLabel('缩进宽度', { exact: true }).fill('4'); await page.getByLabel('缩进宽度', { exact: true }).press('Tab'); await close();
     assert.equal(await page.locator('.file-pane.active .file-editor').evaluate(element => element.style.fontSize), '17px'); assert.ok(await page.locator('.file-pane.active .cm-lineWrapping').count());
+    assert.deepEqual(await page.evaluate(() => [
+      JSON.parse(localStorage.getItem('ws-terminal-preferences')).fileFontSize,
+      localStorage.getItem('ws-terminal-file-font-size')
+    ]), [17, '15']);
     await editor().fill(''); await editor().press('Tab'); await editor().press('x'); assert.equal((await editor().textContent()), '    x');
     assert.ok((await page.locator('.file-pane.active .cursor-position').textContent()).includes('Col 6'));
     await page.getByRole('button', { name: '保存', exact: true }).click(); await page.waitForFunction(() => document.querySelector('.file-pane.active .file-message')?.textContent === '已保存');

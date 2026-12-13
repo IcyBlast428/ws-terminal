@@ -8,7 +8,7 @@ type LoginResult =
   | { ok: false; rateLimited: boolean; retryAfterMs: number };
 type Revoke = (sessionId: string, reason: string) => void;
 
-export const COOKIE_NAME = 'ws_terminal_session';
+const COOKIE_NAME = 'ws_terminal_session';
 
 function digest(value: string) {
   return crypto
@@ -24,7 +24,7 @@ export function tokenMatches(expected: string, candidate: unknown) {
   return crypto.timingSafeEqual(digest(expected), digest(candidate));
 }
 
-export function getCookie(req: IncomingMessage, name: string) {
+function getCookie(req: IncomingMessage, name: string) {
   const prefix = `${name}=`;
   const match = String(req.headers.cookie || '')
     .split(';')
@@ -40,7 +40,7 @@ export function getCookie(req: IncomingMessage, name: string) {
   }
 }
 
-export function isLoopbackAddress(address: string) {
+function isLoopbackAddress(address: string) {
   const normalized = String(address || '').toLowerCase();
   return normalized === '127.0.0.1' || normalized === '::1' || normalized === '::ffff:127.0.0.1';
 }

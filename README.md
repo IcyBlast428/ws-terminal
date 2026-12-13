@@ -4,6 +4,11 @@
 
 运行时不访问 CDN 或互联网。前端使用项目内的 `xterm.js`、CodeMirror 和 Lucide 图标，后端使用 Node.js、`ws` 和 `node-pty`。
 
+## 1.7.1 构建清理
+
+- CodeMirror 和 Lucide 在构建时打入前端脚本。执行 `npm prune --omit=dev` 后，离线包和运行镜像不再携带这些包的开发文件。编辑器、语法高亮和图标仍可离线使用。
+- 清理旧界面残留和重复的字号设置。首次读取设置时仍能迁移旧字号，后续修改统一保存到当前浏览器的偏好设置。
+
 ## 1.7.0 交互升级
 
 - 在终端里按 `Ctrl+Shift+F` 或点放大镜，查找当前终端缓冲区内的文本。用 `Enter` 和 `Shift+Enter` 跳转，点 `Aa` 区分大小写，按 `Esc` 回到终端。按字面量匹配，支持中文和自动折行，最多定位前 1000 处。查找词不写入浏览器存储。向上滚动后有新输出时，点“回到底部”继续跟随。
@@ -29,7 +34,7 @@
 - 服务启动时扫描备份，在内存中维护逐路径份数与全局容量，每 10 分钟重新核对。首次需要备份的写入会等待初始化完成。请为每个服务实例使用独立的备份目录，保留既有的 `*.json` 和 `*.data` 即可升级。备份失败时停止覆盖。
 - 右键单个文件选择“历史备份”可下载原始内容。文本标签里的“历史版本”仍可对比和恢复可编辑的 UTF-8 快照。二进制或超过编辑上限的快照仅提供下载，受 `WS_TERMINAL_MAX_TRANSFER_BYTES` 限制。
 
-## 1.7.0 构建与升级
+## 1.7.1 构建与升级
 
 从源码运行时，先在项目根目录安装依赖并构建。已有离线包的用户可直接执行[离线运行检查](#制作离线包)。
 
@@ -42,7 +47,7 @@ npm test
 配置访问令牌和工作目录后执行 `npm start`，详见[直接监听 8002](#直接监听-8002)。每次修改 TypeScript 源码后重新构建。升级前请保存文件并结束重要任务，服务重启将结束现有终端。升级后刷新浏览器页面。
 
 - 前端模块位于 `frontend/`，后端模块位于 `server/src/`，文件和终端协议类型位于 `shared/`。`tsconfig.frontend.json` 和 `tsconfig.server.json` 分别配置两端的类型检查。
-- `npm run build` 生成 `server/build/index.js` 及后端模块、工作区脚本 `public/assets/app.bundle.js`、登录脚本 `public/assets/auth.bundle.js`、分块目录 `public/assets/chunks/` 和资源清单 `server/build/assets.json` 和测试模块 `test/build/`。编译目录和前端应用脚本由构建生成，不提交到 Git。离线包包含这些产物，目标机无需安装 TypeScript。
+- `npm run build` 生成 `server/build/index.js` 及后端模块、工作区脚本 `public/assets/app.bundle.js`、登录脚本 `public/assets/auth.bundle.js`、分块目录 `public/assets/chunks/`、资源清单 `server/build/assets.json` 和测试模块 `test/build/`。构建成功后会清理分块目录中已失效的哈希脚本。编译目录和前端应用脚本由构建生成，不提交到 Git。离线包包含这些产物，目标机无需安装 TypeScript。
 - `npm run check` 检查严格类型和运行时循环依赖。开发环境执行 `npm test` 会先重新构建，离线环境直接检查并使用包内的产物。
 - 升级 systemd 服务时请更新 [ws-terminal.service](deploy/ws-terminal.service)，执行 `sudo systemctl daemon-reload` 和 `sudo systemctl restart ws-terminal`。自定义启动器建议改用 `server/build/index.js`。Linux 下的旧入口 `server/src/index.js` 保留为指向编译结果的符号链接，完成构建后即可使用。保留原有配置、备份目录和草稿密钥。
 - 文件操作统一通过 HTTP。终端 WebSocket `/ws/terminal` 只接收 `input`、`resize`、`ack` 和 `close` 指令。使用旧版 `fs:*` 消息的自定义客户端需要切换到下表中的 HTTP 接口，继续携带登录会话。文件和目录路径均为绝对路径。
@@ -144,7 +149,7 @@ npm test
 多阶段 `Dockerfile` 在构建阶段执行 `npm ci`、`npm run build` 和 `npm prune --omit=dev`，可以直接使用源码目录构建。运行镜像内含 Node.js、生产依赖、编译后的后端和静态资源。集群部署见 [DaemonSet 部署说明](deploy/kubernetes/README.md)。
 
 ```bash
-docker build -t ws-terminal:1.7.0 .
+docker build -t ws-terminal:1.7.1 .
 ```
 
 宿主机模式需要特权容器和宿主机 PID/网络命名空间：Terminal 进入宿主机环境，文件树访问同一宿主机文件系统。普通容器模式只操作容器自身，不能将容器内的 root 误认为宿主机 root。节点端口 8002 必须空闲，镜像 CPU 架构必须匹配；请按部署说明替换镜像地址、配置 Secret，并在目标集群验收。
@@ -210,15 +215,15 @@ bash scripts/prepare-offline-bundle.sh
 包名包含 CPU 架构、libc 和 Node ABI，例如：
 
 ```text
-ws-terminal-1.7.0-linux-x86_64-glibc-nodeabi137-offline.tgz
+ws-terminal-1.7.1-linux-x86_64-glibc-nodeabi127-offline.tgz
 ```
 
 同时会生成 SHA-256 文件。把两个文件传入内网服务器后执行：
 
 ```bash
-sha256sum -c ws-terminal-1.7.0-linux-x86_64-glibc-nodeabi137-offline.tgz.sha256
+sha256sum -c ws-terminal-1.7.1-linux-x86_64-glibc-nodeabi127-offline.tgz.sha256
 sudo mkdir -p /opt/ws-terminal
-sudo tar -xzf ws-terminal-1.7.0-linux-x86_64-glibc-nodeabi137-offline.tgz -C /opt/ws-terminal
+sudo tar -xzf ws-terminal-1.7.1-linux-x86_64-glibc-nodeabi127-offline.tgz -C /opt/ws-terminal
 cd /opt/ws-terminal
 bash scripts/check-offline-runtime.sh
 ```
@@ -386,7 +391,7 @@ curl http://服务器IP:8002/api/health
 预期结果：
 
 ```json
-{"ok":true,"name":"ws-terminal","version":"1.7.0"}
+{"ok":true,"name":"ws-terminal","version":"1.7.1"}
 ```
 
 验证登录、WebSocket 和 PTY 命令链路：

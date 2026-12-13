@@ -24,7 +24,7 @@ function intValue(value: string | undefined, fallback: number, min: number, max:
   return Math.min(Math.max(parsed, min), max);
 }
 
-export function boolValue(value: unknown) {
+function boolValue(value: unknown) {
   return ['1', 'true', 'yes', 'on'].includes(String(value || '').toLowerCase());
 }
 
@@ -89,7 +89,7 @@ function defaultShell(env: NodeJS.ProcessEnv) {
   return fs.existsSync('/bin/bash') ? '/bin/bash' : '/bin/sh';
 }
 
-export function validateConfig(config: Config) {
+function validateConfig(config: Config) {
   if (config.auth.required) {
     if (!config.auth.token) {
       throw new Error('WS_TERMINAL_TOKEN is required');

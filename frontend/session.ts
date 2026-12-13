@@ -3,7 +3,7 @@ import { restoreWorkspace } from './restore-workspace.js';
 import { WorkbenchAuth } from './auth.js';
 import { clearPendingDirectoryRequests, loadDirectory, renderDirectoryTree } from './directory.js';
 import { clearPendingFsRequests } from './documents.js';
-import { byId, cwdPathEl, pathInput, utilityBody } from './dom.js';
+import { byId, pathInput, utilityBody } from './dom.js';
 import { api } from './http.js';
 import { closeTab, focusGroup, updateControls } from './layout.js';
 import {
@@ -25,8 +25,6 @@ export function initializeFilesystemTree() {
   explorer.currentCwd = '/';
   explorer.treeRoot = '/';
   pathInput.value = '/';
-  cwdPathEl.textContent = '/';
-  cwdPathEl.title = '/';
   expandedDirectories.add('/');
   loadDirectory('/', true);
   renderDirectoryTree();
@@ -45,9 +43,6 @@ async function loadNodeIdentity() {
   const node = session.node;
   if (node) {
     const label = `${node.name} · ${node.ip || location.hostname} · ${node.user} · ${node.mode === 'host' ? '宿主机' : '容器'}`;
-    const element = byId('nodeIdentity');
-    element.textContent = label;
-    element.title = label;
     byId('nodeName').textContent = node.name;
     byId('nodeUser').textContent = node.user;
     byId('nodeUser').classList.toggle('is-root', node.user === 'root');
@@ -170,8 +165,6 @@ export async function logout() {
   directoryCache.clear();
   expandedDirectories.clear();
   explorer.currentCwd = '/';
-  cwdPathEl.textContent = '/';
-  cwdPathEl.title = '/';
   renderDirectoryTree();
   setStatus('pending', '需要访问令牌');
   updateControls();

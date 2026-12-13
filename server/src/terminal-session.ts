@@ -8,7 +8,7 @@ import type { TerminalEvent } from '../../shared/terminal';
 import { parseClientMessage } from './terminal-protocol';
 import { TerminalOutput } from './terminal-output';
 
-export function terminateProcessGroup(term: IPty) {
+function terminateProcessGroup(term: IPty) {
   if (process.platform !== 'win32' && Number.isInteger(term.pid)) {
     try {
       process.kill(-term.pid, 'SIGHUP');

@@ -22,11 +22,6 @@ export function setFileFontSize(value: number) {
       if (changed && tab.viewer === 'markdown' && !tab.loading) refreshPreview(tab);
     }
   }
-  try {
-    localStorage.setItem('ws-terminal-file-font-size', String(appearance.fileFontSize));
-  } catch {
-    // Font size persistence is optional.
-  }
 }
 
 export function setTreeFontSize(value: number) {
@@ -36,11 +31,6 @@ export function setTreeFontSize(value: number) {
     treeFontSize: appearance.treeFontSize
   });
   directoryTreeEl.style.setProperty('--tree-font-size', `${appearance.treeFontSize}px`);
-  try {
-    localStorage.setItem('ws-terminal-tree-font-size', String(appearance.treeFontSize));
-  } catch {
-    // Tree font size persistence is optional.
-  }
 }
 
 export function applyPreferences(value: Preferences) {

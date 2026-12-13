@@ -1,5 +1,5 @@
 import { build } from 'esbuild';
-import { readFile, readdir, writeFile, cp, mkdir } from 'node:fs/promises';
+import { readFile, readdir, writeFile, cp, mkdir, unlink } from 'node:fs/promises';
 const { metafile } = await build({
   entryPoints: ['frontend/app.ts', 'frontend/auth.ts'],
   bundle: true,
@@ -90,3 +90,12 @@ for (const name of [...packages].sort()) {
 const coreLicense = await readFile('scripts/licenses/core-js-3.50.0.txt', 'utf8');
 notices.push(`core-js 3.50.0 (bundled with PDF.js)\n${'-'.repeat(60)}\n${coreLicense}`);
 await writeFile('public/assets/THIRD-PARTY-NOTICES.txt', notices.join('\n\n'));
+
+// The offline bundle includes the whole public directory. Only prune old
+// esbuild chunks after the new assets and their licenses are ready.
+const chunks = 'public/assets/chunks';
+for (const entry of await readdir(chunks, { withFileTypes: true })) {
+  if (!entry.isFile() || !/^[\w.-]+-[A-Z0-9]{8}\.js$/.test(entry.name)) continue;
+  const file = `${chunks}/${entry.name}`;
+  if (!files.includes(file)) await unlink(file);
+}

@@ -42,7 +42,6 @@ import {
   pathInput,
   refreshTreeButton,
   sidebarToggleButton,
-  titleEl,
   treeContextMenu,
   treeFilter,
   uploadInput,
@@ -131,28 +130,6 @@ try {
 } catch {}
 
 try {
-  const savedFontSize = Number.parseInt(localStorage.getItem('ws-terminal-font-size') || '', 10);
-  if (Number.isInteger(savedFontSize) && savedFontSize >= 10 && savedFontSize <= 24) {
-    appearance.terminalFontSize = savedFontSize;
-  }
-} catch {
-  // Font size persistence is optional.
-}
-
-try {
-  const savedFileFontSize = Number.parseInt(localStorage.getItem('ws-terminal-file-font-size') || '', 10);
-  if (Number.isInteger(savedFileFontSize) && savedFileFontSize >= 10 && savedFileFontSize <= 28) {
-    appearance.fileFontSize = savedFileFontSize;
-  }
-} catch {
-  // Font size persistence is optional.
-}
-
-try {
-  const savedTreeFontSize = Number.parseInt(localStorage.getItem('ws-terminal-tree-font-size') || '', 10);
-  if (Number.isInteger(savedTreeFontSize) && savedTreeFontSize >= 12 && savedTreeFontSize <= 22) {
-    appearance.treeFontSize = savedTreeFontSize;
-  }
   const savedExplorerWidth = Number.parseInt(localStorage.getItem('ws-terminal-explorer-width') || '', 10);
   if (Number.isInteger(savedExplorerWidth) && savedExplorerWidth >= 180 && savedExplorerWidth <= 640) {
     appearance.explorerWidth = savedExplorerWidth;
@@ -504,7 +481,6 @@ async function init() {
       throw new Error('Config unavailable');
     }
     authState.config = { ...authState.config, ...(await response.json()) };
-    titleEl.textContent = authState.config.title || 'WSTerm';
     if (authState.config.authRequired) {
       authState.authenticated = (await fetch('/api/session', { cache: 'no-store' })).ok;
     } else {

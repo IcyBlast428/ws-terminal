@@ -8,6 +8,7 @@ import { normalizePath } from './paths.js';
 import { appearance, authState, desktop, groups, tabs } from './state.js';
 import { focusedGroup, focusedTab, focusedTerminal, occupiedTerminalCount } from './tabs.js';
 import { listTerminalSessions, terminalUrl } from './terminal-api.js';
+import { setupTerminalScrollback } from './terminal-search.js';
 import { clearModifier, consumeModifier } from './terminal-keys.js';
 import {
   closeTerminalView,
@@ -27,6 +28,8 @@ import { WorkbenchModel } from './workbench-model.js';
 function createTerminalInstance() {
   const fitAddon = new FitAddon();
   const term = new Terminal({
+    // Highlight search matches with xterm markers and decorations.
+    allowProposedApi: true,
     cursorBlink: appearance.preferences.cursorBlink,
     convertEol: false,
     fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace',
@@ -115,6 +118,7 @@ export function createTerminal(
   tabs.set(id, terminal);
   makeTabChrome(terminal);
   term.open(host);
+  setupTerminalScrollback(terminal);
   term.attachCustomKeyEventHandler((event) => {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'c' && term.hasSelection()) {
       copyText(term.getSelection());
@@ -133,7 +137,7 @@ export function createTerminal(
     { capture: true }
   );
   host.addEventListener('pointerup', (event) => {
-    if (event.button === 0 && term.hasSelection()) {
+    if (event.button === 0 && !pane.querySelector('.terminal-search') && term.hasSelection()) {
       copyText(term.getSelection());
     }
   });
@@ -254,9 +258,11 @@ export async function openTerminalSocket(terminal: TerminalTab) {
     }
     if (authState.config.authRequired && !authState.loggingOut) {
       try {
-        authState.authenticated = (await fetch('/api/session', { cache: 'no-store' })).ok;
+        const response = await fetch('/api/session', { cache: 'no-store', signal: AbortSignal.timeout(6000) });
+        if (response.status === 401 && !terminal.closed && !terminal.socket && !authState.loggingOut)
+          requestLogin();
       } catch {
-        authState.authenticated = false;
+        // Connectivity loss alone does not revoke authentication or clear the directory history.
       }
     }
     if (terminal.closed || terminal.socket) return;
@@ -353,11 +359,8 @@ function scheduleReconnect(terminal: TerminalTab) {
       openTerminalSocket(terminal);
     } catch (error) {
       if (terminal.closed || terminal.socket || authState.loggingOut) return;
-      if (statusOf(error) === 401) {
-        authState.authenticated = false;
-        updateControls();
-        setStatus('pending', '登录已过期');
-      } else scheduleReconnect(terminal);
+      // The HTTP client already handled a 401 through requestLogin.
+      if (statusOf(error) !== 401) scheduleReconnect(terminal);
     }
   }, delay);
 }

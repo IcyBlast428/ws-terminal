@@ -25,7 +25,7 @@ export function consumeModifier(tab: TerminalTab, data: string) {
 
 export function refreshKeys() {
   const tab = focusedTerminal();
-  row.hidden = !tab?.connected;
+  row.hidden = !tab?.connected || Boolean(tab.pane.querySelector('.terminal-search'));
   if (armed && (armed !== tab || !tab?.connected)) setModifier(null);
 }
 
@@ -34,7 +34,7 @@ export function setupTerminalKeys() {
   row.addEventListener('click', (event) => {
     const tab = focusedTerminal();
     const key = (event.target as Element).closest<HTMLButtonElement>('button')?.dataset.key;
-    if (!key || !tab?.connected) return;
+    if (!key || !tab?.connected || row.hidden) return;
     if (key === 'ctrl') setModifier(armed === tab ? null : tab);
     else {
       const direction: Record<string, string> = { up: 'A', down: 'B', right: 'C', left: 'D' };

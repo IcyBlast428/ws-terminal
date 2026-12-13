@@ -1,5 +1,11 @@
 import { isLanguage, load, type Preferences, type Language } from './preferences.js';
 
+export interface EditorViewState {
+  cursor: number;
+  top: number;
+  left: number;
+}
+
 export interface EditorStatus {
   line: number;
   column: number;
@@ -21,6 +27,8 @@ export type EditorHost = HTMLDivElement & {
   setLanguage(language: string): void;
   configure(value: Preferences): void;
   getStatus(): EditorStatus;
+  getViewState(): EditorViewState | undefined;
+  restoreViewState(position: EditorViewState): void;
   destroy(): void;
   remeasure(): void;
   addEventListener(type: 'editor-save', listener: (event: EditorSaveEvent) => void): void;
@@ -126,6 +134,8 @@ function create(filePath: string, label: string, initial = load()): EditorHost {
     return pending;
   };
   host.focus = () => editor?.focus();
+  host.getViewState = () => editor?.getViewState();
+  host.restoreViewState = (position) => editor?.restoreViewState(position);
   host.search = () => editor?.search() ?? false;
   host.gotoLine = () => editor?.gotoLine() ?? false;
   host.remeasure = () => editor?.remeasure();

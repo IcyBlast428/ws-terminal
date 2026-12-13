@@ -1,5 +1,6 @@
 import {
   createElement,
+  Pin,
   ListChecks,
   Compass,
   ShieldCheck,
@@ -71,6 +72,7 @@ import {
 
 const icons: Record<string, typeof File> = {
   'check-list': ListChecks,
+  pin: Pin,
   logo: SquareTerminal,
   shield: ShieldCheck,
   plus: Plus,

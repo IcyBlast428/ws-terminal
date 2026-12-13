@@ -1,12 +1,14 @@
 import { activateTab, collapseEmptyGroup, createGroup, moveTabToGroup } from './layout.js';
 import { desktop, groups, tabs } from './state.js';
-import { groupTabs } from './tabs.js';
+import { groupTabs, insertionIndex } from './tabs.js';
 import { scheduleFitAllVisibleTerminals } from './terminal-display.js';
 import { type Group, type Tab } from './types.js';
 import { restoreFocus, scheduleWorkspaceSave } from './workspace.js';
 
 function clearTabDragPreview() {
   for (const group of groups.values()) {
+    for (const marker of group.tabsElement.querySelectorAll('[data-insert]'))
+      marker.removeAttribute('data-insert');
     group.dropLayer.hidden = true;
     group.dropLayer.classList.remove('visible', 'tabs-target');
     delete group.dropPreview.dataset.side;
@@ -49,6 +51,7 @@ function updateTabDrag(event: PointerEvent) {
   desktop.tabDrag.targetGroup = null;
   desktop.tabDrag.side = null;
   desktop.tabDrag.moveOnly = false;
+  desktop.tabDrag.insertAt = undefined;
   const hit = document.elementFromPoint(event.clientX, event.clientY);
   const groupElement = hit?.closest<HTMLElement>('.split-group');
   const group = groupElement?.dataset.groupId ? groups.get(groupElement.dataset.groupId) : null;
@@ -61,8 +64,23 @@ function updateTabDrag(event: PointerEvent) {
   if (hit.closest('.tab-strip')) {
     desktop.tabDrag.targetGroup = group;
     desktop.tabDrag.moveOnly = true;
-    group.dropLayer.hidden = false;
-    group.dropLayer.classList.add('visible', 'tabs-target');
+    const list = group.tabsElement;
+    const rect = list.getBoundingClientRect();
+    if (event.clientX < rect.left + 18) list.scrollLeft -= 14;
+    else if (event.clientX > rect.right - 18) list.scrollLeft += 14;
+    const members = groupTabs(group).filter((other) => other !== tab);
+    const index = members.findIndex((other) => {
+      const box = other.tabEl.getBoundingClientRect();
+      return event.clientX < box.x + box.width / 2;
+    });
+    const at = insertionIndex(members, tab, index < 0 ? members.length : index);
+    desktop.tabDrag.insertAt = at;
+    const adjacent = members[at] ?? members.at(-1);
+    if (adjacent) adjacent.tabEl.dataset.insert = at < members.length ? 'before' : 'after';
+    else if (source !== group) {
+      group.dropLayer.hidden = false;
+      group.dropLayer.classList.add('visible', 'tabs-target');
+    }
     return;
   }
   if (source === group && groupTabs(group).length < 2) {
@@ -104,7 +122,7 @@ function finishTabDrag(event: PointerEvent) {
     return;
   }
   if (completedDrag.moveOnly) {
-    moveTabToGroup(completedDrag.tabId, completedDrag.targetGroup);
+    moveTabToGroup(completedDrag.tabId, completedDrag.targetGroup, true, completedDrag.insertAt);
   } else if (completedDrag.side) {
     splitGroup(completedDrag.targetGroup, completedDrag.side, completedDrag.tabId);
   }
@@ -150,7 +168,8 @@ export function setSplitRatio(split: HTMLElement, ratio: number) {
   const rect = split.getBoundingClientRect();
   const available = Math.max(1, (horizontal ? rect.width : rect.height) - 6);
   const minimumPixels = horizontal ? 265 : 145;
-  const minimumRatio = Math.min(0.4, minimumPixels / available);
+  // A mobile split uses display: contents. Preserve the desktop ratio until it can be measured.
+  const minimumRatio = split.getClientRects().length ? Math.min(0.4, minimumPixels / available) : 0.1;
   const nextRatio = Math.max(minimumRatio, Math.min(1 - minimumRatio, ratio));
   split.dataset.ratio = String(nextRatio);
   if (horizontal) {

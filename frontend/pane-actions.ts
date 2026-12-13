@@ -1,10 +1,20 @@
+import { showTerminalSearch } from './terminal-search.js';
 import { navigateDirectory } from './directory.js';
 import { splitGroup } from './drag.js';
-import { activateTab, focusGroup, moveTabToGroup } from './layout.js';
+import { activateTab, focusGroup, moveTabToGroup, shiftTab, togglePin, closeCleanSiblings } from './layout.js';
 import { showPicker } from './picker.js';
 import { chooseDockFile, narrowScreen, showPanel } from './sidebar.js';
 import { desktop, groups, tabs } from './state.js';
-import { activeTabInGroup, focusedGroup, focusedTerminal, groupTabs, terminalTabs } from './tabs.js';
+import {
+  activeTabInGroup,
+  focusedGroup,
+  focusedTerminal,
+  groupTabs,
+  terminalTabs,
+  isPinned,
+  cleanSiblings,
+  orderedTabs
+} from './tabs.js';
 import { createTerminal, renameTerminal } from './terminal.js';
 import type { Group, PickerItem, Tab } from './types.js';
 import { restoreFocus, toggleFocus } from './workspace.js';
@@ -110,7 +120,32 @@ export function openLayoutMenu(group: Group | null | undefined = focusedGroup())
   focusGroup(group);
   const tab = activeTabInGroup(group);
   const items: PickerItem[] = [];
-  if (tab?.type === 'terminal') items.push({ label: '重命名终端', action: () => renameTerminal(tab) });
+  if (tab?.type === 'terminal')
+    items.push(
+      {
+        label: '查找终端输出',
+        shortcut: 'Ctrl+Shift+F',
+        action: () => {
+          if (!tab.closed) showTerminalSearch(tab);
+        }
+      },
+      { label: '重命名终端', action: () => renameTerminal(tab) }
+    );
+  if (tab?.type === 'file')
+    items.push({ label: tab.pinned ? '取消固定文件' : '固定当前文件', action: () => togglePin(tab) });
+  if (tab) {
+    const peers = groupTabs(group).filter((other) => isPinned(other) === isPinned(tab));
+    if (peers.indexOf(tab) > 0) items.push({ label: '向左移动标签', action: () => shiftTab(tab, -1) });
+    if (peers.indexOf(tab) < peers.length - 1)
+      items.push({ label: '向右移动标签', action: () => shiftTab(tab, 1) });
+    const count = cleanSiblings(tab).length;
+    if (count)
+      items.push({
+        label: '关闭其他无修改文件（' + count + '）',
+        detail: '保留固定文件、未保存内容和终端',
+        action: () => closeCleanSiblings(tab)
+      });
+  }
   if (!narrowScreen.matches && tab) {
     const move = groupTabs(group).length > 1;
     items.push(
@@ -136,7 +171,7 @@ export function openLayoutMenu(group: Group | null | undefined = focusedGroup())
         action: () => moveTabToGroup(tab.id, destination)
       });
     }
-  for (const entry of tabs.values()) {
+  for (const entry of orderedTabs()) {
     items.push({
       label: entry.title,
       detail: entry.type === 'file' ? entry.path : '终端',

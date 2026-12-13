@@ -14,6 +14,8 @@ import {
 
 export const tabs = new Map<string, Tab>();
 
+export const recentTabIds: string[] = [];
+
 export const groups = new Map<string, Group>();
 
 export const directoryCache = new Map<string, DirectoryCache>();

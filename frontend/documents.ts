@@ -257,6 +257,10 @@ function receiveFile(message: FileResponse, deferred: boolean) {
 
 function finishLoading(fileTab: FileTab) {
   renderFile(fileTab);
+  const position = fileTab.resumePosition;
+  fileTab.resumePosition = undefined;
+  if (position && position.version === fileTab.version && fileTab.viewer === 'text')
+    fileTab.editor.restoreViewState(position);
   offerDraft(fileTab);
   if (fileTab.viewer !== 'text') void refreshPreview(fileTab);
 }

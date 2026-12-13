@@ -23,6 +23,7 @@ async function main() {
     const folder = '/sample/workspace';
     const errors = [];
     let mutations = 0;
+    let expired = false;
     page.on('pageerror', (error) => errors.push(error.message));
     await page.route('**/api/filesystem/**', async (route) => {
       const request = route.request();
@@ -33,6 +34,7 @@ async function main() {
       const url = new URL(request.url());
       const path = url.searchParams.get('path');
       if (!url.pathname.endsWith('/list') || !path?.startsWith(folder)) return route.continue();
+      if (expired) return route.fulfill({ status: 401, json: { error: 'Unauthorized' } });
       const names = path === folder ? ['docs', 'README.md', 'settings.yaml'] : ['child.txt'];
       const entries = names.map((name) => ({
         path: path + '/' + name,
@@ -142,12 +144,100 @@ async function main() {
     await page.keyboard.press('Escape');
     assert.equal(await page.locator('#pathInput').inputValue(), folder);
     assert.ok(await page.locator('#breadcrumbs').isVisible());
+    const back = page.locator('#directoryBack');
+    const forward = page.locator('#directoryForward');
+    const recent = page.locator('#directoryHistory');
+    const current = () => page.locator('#editPathButton').getAttribute('title');
+    const star = page.locator('#bookmarkCurrent');
+    const list = page.locator('.directory-list');
+    const docs = folder + '/docs';
+    assert.ok(await forward.isDisabled());
+    await star.tap();
+    assert.equal(await star.getAttribute('aria-pressed'), 'true');
+    await row('docs').dblclick();
+    await row('child.txt').waitFor({ timeout: 2500 });
+    assert.equal(await current(), docs);
+    assert.equal(await star.getAttribute('aria-pressed'), 'false');
+    await row('child.txt').press('Space');
+    await back.tap();
+    assert.equal(await current(), folder);
+    assert.equal(await page.locator('#selectionToolbar').isVisible(), false);
+    assert.ok(await forward.isEnabled());
+    assert.equal(await star.getAttribute('aria-pressed'), 'true');
+    await page.locator('#refreshTreeButton').click();
+    await forward.tap();
+    assert.equal(await current(), docs);
+    await page.keyboard.press('Control+Alt+BracketLeft');
+    assert.equal(await current(), folder);
+    await page.keyboard.press('Control+Alt+BracketRight');
+    assert.equal(await current(), docs);
+    await page.locator('#directoryUp').click();
+    assert.equal(await current(), folder);
+    await row('docs').press('Enter');
+    assert.equal(await current(), docs);
+    await back.click();
+    await navigateFiles(page, folder + '/another/./sub/..');
+    assert.equal(await current(), folder + '/another');
+    assert.ok(await forward.isDisabled());
+    await recent.tap();
+    assert.match(await list.innerText(), /仅本页/);
+    assert.match(await list.innerText(), /此浏览器/);
+    await list.getByRole('button', { name: '打开目录 ' + docs, exact: true }).click();
+    assert.equal(await current(), docs);
+    await page.locator('#breadcrumbs select').selectOption(folder);
+    assert.equal(await current(), folder);
+    await page.evaluate(() => {
+      document.documentElement.dataset.theme = 'light';
+    });
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.locator('#workspace.explorer-hidden').waitFor();
+    await navigateFiles(page, folder + '/工作文件夹'.repeat(6) + '/保留完整路径的长目录名称');
+    assert.equal(await panel.evaluate((el) => el.scrollWidth > el.clientWidth), false);
+    if (process.env.WS_TERMINAL_QA_DIR)
+      await page.screenshot({ path: process.env.WS_TERMINAL_QA_DIR + '/directory-compact.png' });
+    await recent.tap();
+    assert.equal(await list.evaluate((el) => el.scrollWidth > el.clientWidth), false);
+    if (process.env.WS_TERMINAL_QA_DIR)
+      await page.screenshot({ path: process.env.WS_TERMINAL_QA_DIR + '/directory-history.png' });
+    await page.keyboard.press('Escape');
+    await page.setViewportSize({ width: 1280, height: 750 });
+    await page.reload();
+    await waitForIdentity(page);
+    assert.ok(await back.isDisabled());
+    await recent.click();
+    assert.doesNotMatch(await list.innerText(), /保留完整路径/);
+    await list.getByRole('button', { name: '打开目录 ' + folder, exact: true }).click();
+    assert.equal(await current(), folder);
+    await recent.click();
+    await list.getByRole('button', { name: '取消收藏 ' + folder }).click();
+    assert.doesNotMatch(await list.innerText(), /workspace/);
+    await page.keyboard.press('Escape');
+    assert.equal(await star.getAttribute('aria-pressed'), 'false');
+    await star.click();
+    expired = true;
+    await page.locator('#refreshTreeButton').click();
+    await page.locator('#authDialog[open]').waitFor();
+    assert.ok(await back.isDisabled());
+    assert.ok(await recent.isDisabled());
+    assert.equal(await page.locator('#pathInput').inputValue(), '/');
+    assert.doesNotMatch(await panel.evaluate((el) => el.outerHTML), /sample\/workspace/);
+    expired = false;
+    await page.locator('#authDialog input').fill(token);
+    await page.locator('#authDialog button[type=submit]').click();
+    await recent.click();
+    assert.match(await list.innerText(), /访问其他目录/);
+    await list.getByRole('button', { name: '打开目录 ' + folder, exact: true }).click();
+    await row('docs').waitFor();
     assert.equal(mutations, 0);
-    assert.deepEqual(errors, []);
     await context.request.post(baseURL + '/api/logout');
-    console.log(
-      'Explorer keyboard navigation, path editing, selection scope and cancelled batch operations passed.'
-    );
+    // Invalidated cookie during the next WebSocket handshake, before polling.
+    await page.locator('.new-terminal-button').first().click();
+    await page.locator('#authDialog[open]').waitFor();
+    assert.ok(await back.isDisabled());
+    assert.equal(await page.locator('#pathInput').inputValue(), '/');
+    assert.doesNotMatch(await panel.evaluate((el) => el.outerHTML), /sample\/workspace/);
+    assert.deepEqual(errors, []);
+    console.log('Explorer keyboard navigation, history, bookmarks, re-login and selection safety passed.');
   } finally {
     await browser.close();
   }

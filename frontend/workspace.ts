@@ -3,7 +3,15 @@ import { WorkbenchIcons } from './icons.js';
 import { authState, desktop, groups } from './state.js';
 import { activeTabInGroup, focusedGroup, groupTabs } from './tabs.js';
 import { scheduleFitAllVisibleTerminals } from './terminal-display.js';
-import { type LayoutNode } from './types.js';
+import type { LayoutNode, FileTab, EditorPosition } from './types.js';
+
+function position(tab: FileTab): EditorPosition | undefined {
+  if (tab.dirty || tab.viewer !== 'text' || tab.error) return;
+  if (tab.resumePosition) return tab.resumePosition;
+  if (!tab.version) return;
+  const view = tab.editor.getViewState();
+  return view && { version: tab.version, ...view };
+}
 
 export function layoutSnapshot(element: Element | null): LayoutNode | null {
   if (!(element instanceof HTMLElement)) return null;
@@ -15,6 +23,14 @@ export function layoutSnapshot(element: Element | null): LayoutNode | null {
     return {
       type: 'group',
       files: files.map((tab) => tab.path),
+      focused: group === focusedGroup(),
+      pinned: files.filter((tab) => tab.pinned).map((tab) => tab.path),
+      positions: Object.fromEntries(
+        files.flatMap((tab) => {
+          const saved = position(tab);
+          return saved ? [[tab.path, saved]] : [];
+        })
+      ),
       viewers: Object.fromEntries(files.map((tab) => [tab.path, tab.viewer])),
       active: active?.type === 'file' ? active.path : null
     };
@@ -31,17 +47,23 @@ export function layoutSnapshot(element: Element | null): LayoutNode | null {
   };
 }
 
+export function saveWorkspace() {
+  if (desktop.restoringLayout || !desktop.restoredWorkspace || authState.loggingOut || !authState.authenticated)
+    return;
+  try {
+    localStorage.setItem(
+      `ws-terminal-layout:${authState.config.node?.name || location.host}`,
+      JSON.stringify(layoutSnapshot(layoutRoot.firstElementChild))
+    );
+  } catch {
+    /* Browser storage is optional. */
+  }
+}
+
 export function scheduleWorkspaceSave() {
   if (desktop.restoringLayout || !desktop.restoredWorkspace || authState.loggingOut) return;
   clearTimeout(desktop.layoutSaveTimer);
-  desktop.layoutSaveTimer = window.setTimeout(() => {
-    try {
-      localStorage.setItem(
-        `ws-terminal-layout:${authState.config.node?.name || location.host}`,
-        JSON.stringify(layoutSnapshot(layoutRoot.firstElementChild))
-      );
-    } catch {}
-  }, 150);
+  desktop.layoutSaveTimer = window.setTimeout(saveWorkspace, 200);
 }
 
 export function restoreFocus() {

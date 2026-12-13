@@ -1,3 +1,4 @@
+import { showTerminalSearch } from './terminal-search.js';
 import { setupChrome } from './chrome.js';
 import { setupSidebar, narrowScreen, takeDockTarget } from './sidebar.js';
 import { setupTerminalKeys } from './terminal-keys.js';
@@ -7,6 +8,7 @@ import { runCommand, showCommands, showSettings, showTabOverview } from './comma
 import {
   completePath,
   setupExplorer,
+  resetDirectoryNavigation,
   hideTreeContextMenu,
   onFileSelected,
   loadDirectory,
@@ -89,9 +91,10 @@ import {
 } from './terminal.js';
 import { calculateSize, downloadFile, showProperties, uploadFiles } from './transfers.js';
 import { copyText, notifyError, setStatus } from './ui.js';
-import { layoutSnapshot, positionFocusedGroup, restoreFocus } from './workspace.js';
+import { saveWorkspace, positionFocusedGroup, restoreFocus } from './workspace.js';
 
 configureLayout({
+  showTerminalSearch,
   beginTabDrag,
   confirmFileClose,
   createTerminal,
@@ -111,6 +114,11 @@ byId('compactSettings').addEventListener('click', () => showSettings());
 byId('locateCwd').addEventListener('click', locateTerminal);
 onSessionExpired(() => {
   authState.authenticated = false;
+  resetDirectoryNavigation();
+  if (utilityDialog.open && utilityDialog.querySelector('#pickerList')) {
+    utilityDialog.close();
+    byId('utilityBody').replaceChildren();
+  }
   updateControls();
   setStatus('pending', '登录已过期');
   showAuthentication();
@@ -275,9 +283,24 @@ document.addEventListener(
       showCommands();
       return;
     }
+    if (
+      !dialogOpen &&
+      modifier &&
+      event.shiftKey &&
+      !event.altKey &&
+      key === 'f' &&
+      focusedTerminal() &&
+      !(event.target as Element).closest('#fileExplorer')
+    )
+      command = 'terminal.search';
     if (!dialogOpen && modifier && event.altKey && !event.shiftKey)
       command = {
         t: 'terminal.new',
+        arrowleft: 'tab.previous',
+        arrowright: 'tab.next',
+        e: 'tab.last',
+        '[': 'folder.back',
+        ']': 'folder.forward',
         s: 'file.save-all',
         l: 'folder.path',
         p: 'view.tabs',
@@ -305,7 +328,7 @@ document.addEventListener(
       !(appearance.preferences.keymap === 'emacs' && (event.target as Element).closest('.file-editor'))
     )
       command = 'file.save';
-    if (command === 'tab.close' && event.repeat) {
+    if ((command === 'tab.close' || command === 'tab.last') && event.repeat) {
       event.preventDefault();
       return;
     }
@@ -668,18 +691,13 @@ window.addEventListener('beforeunload', (event) => {
     event.preventDefault();
     event.returnValue = '';
   }
-  if (desktop.restoredWorkspace)
-    try {
-      localStorage.setItem(
-        `ws-terminal-layout:${authState.config.node?.name || location.host}`,
-        JSON.stringify(layoutSnapshot(layoutRoot.firstElementChild))
-      );
-    } catch {}
+  saveWorkspace();
 });
 
 window.addEventListener('focus', checkExternalFiles);
 
 document.addEventListener('visibilitychange', () => {
+  if (document.hidden) saveWorkspace();
   if (document.hidden && documentsState.draftsEnabled)
     for (const tab of tabs.values()) if (tab.type === 'file' && tab.dirty) flushDraft(tab).catch(() => {});
 });

@@ -1,0 +1,180 @@
+/* Keep the search field and filters in reach when the on-screen keyboard opens. */
+.utility-dialog:has(.picker-list) {
+  --picker-height: var(--available-height, 100dvh);
+  max-height: calc(var(--picker-height) - 20px);
+  top: var(--available-top, 0px);
+  bottom: calc(100dvh - var(--picker-height) - var(--available-top, 0px));
+}
+/* Anchor the palette's top edge while the list shrinks during a search. */
+.utility-dialog:has(.picker-filters) {
+  --results-height: min(400px, 47dvh);
+  margin-top: max(10px, (var(--picker-height) - var(--results-height) - 200px) / 2);
+}
+#utilityBody:has(.picker-list) {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 12px 12px 0;
+  max-height: calc(var(--picker-height) - 76px);
+}
+.picker-field {
+  position: relative;
+}
+.picker-field > svg {
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+  color: var(--muted);
+}
+.picker-field .picker-search {
+  padding-inline: 37px 10px;
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  color: var(--text);
+}
+.picker-field .picker-search:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.picker-field .picker-search::placeholder {
+  color: var(--muted);
+}
+.picker-filters {
+  display: flex;
+  gap: 4px;
+}
+.picker-filters button {
+  height: 29px;
+  padding: 0 15px;
+  background: transparent;
+  border: 0;
+  color: var(--muted);
+  -webkit-tap-highlight-color: transparent;
+}
+.picker-filters button[aria-pressed='true'] {
+  color: var(--accent);
+  font-weight: 600;
+  background: var(--accent-soft);
+}
+.picker-list {
+  position: relative;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+  min-height: 50px;
+  scrollbar-color: var(--line) transparent;
+  scrollbar-width: thin;
+}
+.picker-filters + .picker-list {
+  max-height: var(--results-height);
+}
+.picker-virtual::before {
+  content: '';
+  display: block;
+  height: var(--list-height);
+}
+.utility-dialog .picker-virtual .picker-item {
+  position: absolute;
+  left: 0;
+  height: var(--row-height);
+}
+.utility-dialog .picker-item {
+  flex-wrap: nowrap;
+  gap: 10px;
+  padding: 7px 11px;
+}
+.picker-item > span {
+  flex: 1 1 auto;
+}
+.picker-item > svg {
+  color: var(--muted);
+}
+.picker-item[data-kind='tab'] > svg {
+  color: var(--blue);
+}
+.picker-item[data-kind='file'] > svg {
+  color: var(--accent);
+}
+.picker-item[aria-selected='true'] {
+  box-shadow: inset 3px 0 var(--accent);
+  color: var(--text);
+}
+.picker-item[aria-selected='true'] > svg {
+  color: var(--accent);
+}
+.picker-item mark {
+  color: var(--accent);
+  background: transparent;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.picker-item small {
+  margin-top: 2px;
+  font: 12px/16px var(--mono);
+}
+.picker-virtual .picker-label,
+.picker-virtual small {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.picker-virtual small {
+  direction: rtl;
+  text-align: left;
+}
+.picker-item kbd {
+  font: 11px var(--mono);
+  padding: 2px 5px;
+  color: var(--muted);
+  border-radius: 4px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+.picker-empty {
+  text-align: center;
+  padding: 16px;
+  color: var(--muted);
+}
+.picker-info {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+  color: var(--muted);
+  border-top: 1px solid var(--line);
+  padding: 9px 3px;
+  font-size: 12px;
+}
+@media (hover: hover) {
+  .picker-filters button[aria-pressed='false']:hover,
+  .picker-item:not(:disabled)[aria-selected='false']:hover {
+    background: var(--panel-strong);
+  }
+}
+@media (max-width: 740px) {
+  #utilityBody:has(.picker-list) {
+    gap: 6px;
+    padding: 8px 8px 0;
+  }
+  .utility-dialog:has(.picker-list) .picker-search {
+    height: 42px;
+    font-size: 16px;
+  }
+  .picker-filters button {
+    flex: 1;
+    height: 40px;
+    padding: 0;
+  }
+  .utility-dialog .picker-item {
+    min-height: 44px;
+    gap: 7px;
+    padding-inline: 8px;
+  }
+  .picker-info span + span,
+  .picker-item kbd:not(:has(mark)) {
+    display: none;
+  }
+}

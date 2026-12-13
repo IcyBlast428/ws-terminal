@@ -6,7 +6,7 @@ import { openSearchPanel, gotoLine } from '@codemirror/search';
 import { StreamLanguage, HighlightStyle, syntaxHighlighting, indentUnit } from '@codemirror/language';
 import { tags } from '@lezer/highlight';
 import { vim, Vim, type CM5EditorInterface } from '@replit/codemirror-vim';
-import type { EditorConfig, EditorHost, EditorSaveEvent, EditorStatus } from './editor.js';
+import type { EditorConfig, EditorHost, EditorSaveEvent, EditorStatus, EditorViewState } from './editor.js';
 
 export { diffLines } from 'diff';
 
@@ -145,6 +145,15 @@ export function mount(host: EditorHost, label: string, config: EditorConfig) {
       ]
     })
   });
+  // A hidden scroller can report zero. Keep the last visible coordinates for inactive tabs.
+  let top = 0,
+    left = 0;
+  const rememberScroll = () => {
+    if (!view.scrollDOM.clientHeight) return;
+    top = view.scrollDOM.scrollTop;
+    left = view.scrollDOM.scrollLeft;
+  };
+  view.scrollDOM.addEventListener('scroll', rememberScroll);
   let syntaxGeneration = 0;
   let languageUnavailable = false;
   // A language pack can arrive after a rename, a manual override or tab closure.
@@ -193,6 +202,24 @@ export function mount(host: EditorHost, label: string, config: EditorConfig) {
       view.dispatch({ effects });
       if (changed || languageUnavailable) void updateLanguage();
     },
+    getViewState(): EditorViewState {
+      rememberScroll();
+      return { cursor: view.state.selection.main.head, top, left };
+    },
+    restoreViewState(position: EditorViewState) {
+      const cursor = Math.min(position.cursor, view.state.doc.length);
+      const doc = view.state.doc;
+      view.dispatch({ selection: { anchor: cursor } });
+      top = position.top;
+      left = position.left;
+      view.requestMeasure({
+        read: () => view.scrollDOM.clientHeight,
+        write: (height) => {
+          if (!height || view.state.doc !== doc || view.state.selection.main.head !== cursor) return;
+          view.scrollDOM.scrollTo(left, top);
+        }
+      });
+    },
     getStatus(): EditorStatus {
       const selection = view.state.selection.main;
       const line = view.state.doc.lineAt(selection.head);
@@ -207,6 +234,7 @@ export function mount(host: EditorHost, label: string, config: EditorConfig) {
     },
     destroy() {
       ++syntaxGeneration;
+      view.scrollDOM.removeEventListener('scroll', rememberScroll);
       view.destroy();
     }
   };

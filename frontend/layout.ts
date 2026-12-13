@@ -23,9 +23,21 @@ import {
   groups,
   pendingFsRequests,
   recentFiles,
+  recentTabIds,
   tabs
 } from './state.js';
-import { activeTabInGroup, focusedTab, focusedTerminal, groupTabs, occupiedTerminalCount } from './tabs.js';
+import {
+  activeTabInGroup,
+  focusedTab,
+  focusedTerminal,
+  groupTabs,
+  occupiedTerminalCount,
+  forgetTab,
+  lastTab,
+  insertionIndex,
+  pinBoundary,
+  cleanSiblings
+} from './tabs.js';
 import { fitTerminal, scheduleFitAllVisibleTerminals } from './terminal-display.js';
 import type { FileTab, Group, Tab, TerminalTab } from './types.js';
 import { iconButton, notifyError, setStatus } from './ui.js';
@@ -41,6 +53,7 @@ interface LayoutActions {
   openLayoutMenu(group: Group): void;
   toggleDock(group: Group): void;
   updateDockButtons(): void;
+  showTerminalSearch(tab: TerminalTab): void;
 }
 
 let actions: LayoutActions;
@@ -97,7 +110,9 @@ export function updateControls() {
   for (const group of groups.values()) {
     group.newTerminalButton.disabled = !authState.authenticated || terminalLimitReached;
 
-    group.placeholder.hidden = groupTabs(group).length > 0;
+    group.placeholder.hidden = group.tabIds.length > 0;
+    group.element.querySelector<HTMLButtonElement>('.group-find')!.hidden =
+      activeTabInGroup(group)?.type !== 'terminal';
   }
   byId<HTMLButtonElement>('newSession').disabled = !authState.authenticated || terminalLimitReached;
   byId('locateCwd').hidden = !terminal?.cwd || !authState.authenticated;
@@ -137,7 +152,29 @@ export function createGroup(attach = true) {
   dock.classList.add('group-dock');
   const options = iconButton('more', '标签与分屏', () => actions.openLayoutMenu(group));
   options.classList.add('group-options');
-  strip.append(dock, maximize, options);
+  const find = iconButton('search', '查找终端输出', () => {
+    const current = activeTabInGroup(group);
+    if (current?.type === 'terminal') actions.showTerminalSearch(current);
+  });
+  find.classList.add('group-find');
+  find.title = '查找终端输出 (Ctrl+Shift+F)';
+  strip.append(find, dock, maximize, options);
+  tabsElement.addEventListener(
+    'wheel',
+    (event) => {
+      if (
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.deltaX ||
+        !event.deltaY ||
+        tabsElement.scrollWidth <= tabsElement.clientWidth
+      )
+        return;
+      event.preventDefault();
+      tabsElement.scrollLeft += event.deltaY * (event.deltaMode === 1 ? 24 : 1);
+    },
+    { passive: false }
+  );
   const content = document.createElement('div');
   content.className = 'group-content';
   const panes = document.createElement('div');
@@ -159,6 +196,7 @@ export function createGroup(attach = true) {
     element,
     content,
     tabsElement,
+    tabIds: [],
     panes,
     placeholder,
     dropLayer,
@@ -182,11 +220,16 @@ export function focusGroup(group: Group | null | undefined) {
   if (!group || !groups.has(group.id)) {
     return;
   }
+  if (desktop.focusedGroupId !== group.id) scheduleWorkspaceSave();
   desktop.focusedGroupId = group.id;
   for (const candidate of groups.values()) {
     candidate.element.classList.toggle('focused', candidate.id === group.id);
   }
   const tab = activeTabInGroup(group);
+  if (tab && !desktop.restoringLayout && recentTabIds[0] !== tab.id) {
+    forgetTab(tab.id);
+    recentTabIds.unshift(tab.id);
+  }
   if (!tab) {
     setStatus(
       authState.authenticated ? 'pending' : 'offline',
@@ -206,7 +249,7 @@ export function focusGroup(group: Group | null | undefined) {
   updateControls();
 }
 
-export function activateTab(tabId: string) {
+export function activateTab(tabId: string, keepTabFocus = false) {
   const tab = tabs.get(tabId);
   const group = tab ? groups.get(tab.groupId) : null;
   if (!tab || !group) {
@@ -219,13 +262,18 @@ export function activateTab(tabId: string) {
     const active = candidate.id === tabId;
     candidate.tabEl.classList.toggle('active', active);
     candidate.selectEl.setAttribute('aria-selected', String(active));
+    candidate.selectEl.tabIndex = active ? 0 : -1;
     candidate.pane.classList.toggle('active', active);
   }
   group.placeholder.hidden = true;
   focusGroup(group);
   if (tab.type === 'file') tab.deferred?.reveal();
   if (!desktop.restoringLayout) tab.tabEl.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  focusTabAfterLayout(tab);
+  // Move off the previous PTY synchronously. Previews and loading tabs may have
+  // no editable target, and the old pane can still be visible in another split.
+  const previous = document.activeElement?.closest('.split-group');
+  if (keepTabFocus || (previous && previous !== group.element)) tab.selectEl.focus({ preventScroll: true });
+  if (!keepTabFocus) focusTabAfterLayout(tab);
   scheduleWorkspaceSave();
 }
 
@@ -236,8 +284,12 @@ export function focusTabAfterLayout(tab: Tab) {
     if (focusedTab() !== tab) return;
     if (tab.type === 'terminal') fitTerminal(tab);
     if (document.activeElement !== previous) return;
-    if (tab.type === 'terminal') tab.term.focus();
-    else if (tab.viewer === 'text' && !tab.editor.hidden && !tab.editor.contains(previous)) tab.editor.focus();
+    if (tab.type === 'terminal') {
+      const search = tab.pane.querySelector<HTMLInputElement>('.terminal-search input');
+      if (search) search.focus();
+      else tab.term.focus();
+    } else if (tab.viewer === 'text' && !tab.editor.hidden && !tab.editor.contains(previous))
+      tab.editor.focus();
   });
 }
 
@@ -249,12 +301,13 @@ function refreshGroup(group: Group) {
     return;
   }
   if (!candidates.some((tab) => tab.id === group.activeTabId)) {
-    group.activeTabId = candidates[0].id;
+    group.activeTabId = (lastTab(group) ?? candidates[0]).id;
   }
   for (const candidate of candidates) {
     const active = candidate.id === group.activeTabId;
     candidate.tabEl.classList.toggle('active', active);
     candidate.selectEl.setAttribute('aria-selected', String(active));
+    candidate.selectEl.tabIndex = active ? 0 : -1;
     candidate.pane.classList.toggle('active', active);
     if (active && candidate.type === 'file') candidate.deferred?.reveal();
   }
@@ -268,8 +321,9 @@ export function makeTabChrome(tab: Tab) {
   item.className = 'tab-item';
   item.dataset.tabId = tab.id;
   item.dataset.kind = tab.type;
-  const glyph = WorkbenchIcons(tab.type === 'terminal' ? 'terminal' : 'text');
-  glyph.classList.add('tab-glyph');
+  const glyph = document.createElement('span');
+  glyph.className = 'tab-glyph';
+  glyph.append(WorkbenchIcons(tab.type === 'terminal' ? 'terminal' : 'text'));
   glyph.addEventListener('click', () => activateTab(tab.id));
   const select = tab.selectEl;
   select.type = 'button';
@@ -277,14 +331,43 @@ export function makeTabChrome(tab: Tab) {
   select.textContent = tab.title;
   select.title = tab.type === 'file' ? tab.path : tab.title;
   select.setAttribute('role', 'tab');
+  select.id = tab.id + '-label';
+  tab.pane.id = tab.id + '-pane';
+  select.setAttribute('aria-controls', tab.pane.id);
+  tab.pane.setAttribute('aria-labelledby', select.id);
+  select.tabIndex = -1;
   select.setAttribute('aria-selected', 'false');
   const close = document.createElement('button');
   close.type = 'button';
   close.className = 'tab-close';
+  close.tabIndex = -1;
   close.append(WorkbenchIcons('close'));
   close.title = `关闭 ${tab.title}`;
   close.setAttribute('aria-label', `关闭 ${tab.title}`);
   select.addEventListener('click', () => activateTab(tab.id));
+  select.addEventListener('keydown', (event) => {
+    if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+    const owner = groups.get(tab.groupId);
+    if (!owner) return;
+    const ids = owner.tabIds;
+    const index = ids.indexOf(tab.id);
+    const delta = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0;
+    if (delta && event.shiftKey) shiftTab(tab, delta, true);
+    else if (delta) activateTab(ids[(index + ids.length + delta) % ids.length], true);
+    else if (event.key === 'Home' || event.key === 'End')
+      activateTab(ids[event.key === 'Home' ? 0 : ids.length - 1], true);
+    else if (event.key === 'Delete') {
+      if (!event.repeat) closeTab(tab.id);
+    } else return;
+    event.preventDefault();
+  });
+  item.addEventListener('contextmenu', (event) => {
+    event.preventDefault();
+    const owner = groups.get(tab.groupId);
+    if (!owner || document.querySelector('dialog[open]')) return;
+    activateTab(tab.id);
+    actions.openLayoutMenu(owner);
+  });
   if (tab.type === 'terminal') select.addEventListener('dblclick', () => actions.renameTerminal(tab));
   select.addEventListener('pointerdown', (event) => actions.beginTabDrag(event, tab, item));
   // Touch owns horizontal tab scrolling. A hold exposes the same moves as the keyboard.
@@ -306,6 +389,7 @@ export function makeTabChrome(tab: Tab) {
     closeTab(tab.id);
   });
   item.append(glyph, select, close);
+  group.tabIds.push(tab.id);
   group.tabsElement.append(item);
 }
 
@@ -342,7 +426,41 @@ export function collapseEmptyGroup(group: Group) {
   }
 }
 
-export function moveTabToGroup(tabId: string, destination: Group, collapseSource = true) {
+function placeTab(tab: Tab, group: Group, index?: number) {
+  const rest = groupTabs(group).filter((candidate) => candidate !== tab);
+  const at = insertionIndex(rest, tab, index);
+  group.tabIds = rest.map((candidate) => candidate.id);
+  group.tabIds.splice(at, 0, tab.id);
+  group.tabsElement.insertBefore(tab.tabEl, rest[at]?.tabEl ?? null);
+}
+
+export function shiftTab(tab: Tab, direction: -1 | 1, keepFocus = false) {
+  const group = groups.get(tab.groupId);
+  if (!group || !tabs.has(tab.id)) return;
+  placeTab(tab, group, group.tabIds.indexOf(tab.id) + direction);
+  activateTab(tab.id, keepFocus);
+}
+
+export function togglePin(tab: FileTab, restoring = false) {
+  const group = groups.get(tab.groupId);
+  if (!group || !tabs.has(tab.id)) return;
+  tab.pinned = !tab.pinned;
+  tab.tabEl.classList.toggle('pinned', tab.pinned);
+  tab.tabEl.querySelector('.tab-glyph')?.replaceChildren(WorkbenchIcons(tab.pinned ? 'pin' : 'text'));
+  if (tab.pinned) tab.selectEl.setAttribute('aria-description', '已固定');
+  else tab.selectEl.removeAttribute('aria-description');
+  const rest = groupTabs(group).filter((candidate) => candidate !== tab);
+  placeTab(tab, group, pinBoundary(rest));
+  if (!restoring) activateTab(tab.id);
+}
+
+export function closeCleanSiblings(tab: Tab) {
+  if (!tabs.has(tab.id)) return;
+  for (const other of cleanSiblings(tab)) closeTab(other.id);
+  activateTab(tab.id);
+}
+
+export function moveTabToGroup(tabId: string, destination: Group, collapseSource = true, index?: number) {
   const tab = tabs.get(tabId);
   const source = tab ? groups.get(tab.groupId) : null;
   if (!tab || !source || !destination) {
@@ -353,11 +471,13 @@ export function moveTabToGroup(tabId: string, destination: Group, collapseSource
     return;
   }
   if (source.id === destination.id) {
+    if (index != null) placeTab(tab, destination, index);
     activateTab(tab.id);
     return;
   }
+  source.tabIds = source.tabIds.filter((id) => id !== tab.id);
   tab.groupId = destination.id;
-  destination.tabsElement.append(tab.tabEl);
+  placeTab(tab, destination, index);
   destination.panes.append(tab.pane);
   if (source.activeTabId === tab.id) {
     source.activeTabId = null;
@@ -394,6 +514,8 @@ export function closeTab(tabId: string, force = false, { endTerminal = true } = 
     recentFiles.unshift(tab.path);
     recentFiles.splice(20);
   }
+  if (group) group.tabIds = group.tabIds.filter((id) => id !== tab.id);
+  forgetTab(tab.id);
   tabs.delete(tab.id);
   tab.tabEl.remove();
   tab.pane.remove();
@@ -422,12 +544,16 @@ export function closeTab(tabId: string, force = false, { endTerminal = true } = 
     }
   }
   if (!group) return true;
-  if (group.activeTabId === tab.id) {
-    group.activeTabId = null;
-  }
+  const activeClosed = group.activeTabId === tab.id;
+  if (activeClosed) group.activeTabId = null;
   refreshGroup(group);
   collapseEmptyGroup(group);
   if (wasFocused && groups.has(group.id)) focusGroup(group);
+  const next = focusedTab();
+  if (wasFocused && activeClosed && next && !authState.loggingOut && document.activeElement === document.body) {
+    next.tabEl.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    focusTabAfterLayout(next);
+  }
   updateControls();
   scheduleWorkspaceSave();
   return true;

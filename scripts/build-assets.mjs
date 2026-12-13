@@ -49,6 +49,7 @@ await build({
     'frontend/http.ts',
     'frontend/paths.ts',
     'frontend/restore-queue.ts',
+    'frontend/terminal-matches.ts',
     'frontend/editor.ts'
   ],
   outdir: 'test/build',

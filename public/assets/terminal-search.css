@@ -1,0 +1,111 @@
+.terminal-search,
+.terminal-bottom {
+  position: absolute;
+  right: 18px;
+  z-index: 11;
+  display: flex;
+  align-items: center;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 18%);
+}
+.terminal-search {
+  top: 6px;
+  width: min(404px, calc(100% - 24px));
+  gap: 2px;
+  padding: 5px;
+  border-radius: 9px;
+}
+:where(.terminal-notice:not([hidden])) ~ .terminal-search {
+  top: 42px;
+}
+.terminal-search input {
+  min-width: 0;
+  width: 100%;
+  background: var(--surface);
+  padding: 0 8px;
+}
+.terminal-search input::placeholder {
+  color: var(--muted);
+}
+.terminal-search [role='status'] {
+  flex: none;
+  min-width: 4em;
+  text-align: center;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+}
+.terminal-search [role='status'].empty {
+  color: var(--warning);
+}
+.terminal-search button {
+  width: 32px;
+  height: 32px;
+  flex: none;
+}
+.terminal-search [aria-pressed] {
+  padding: 0;
+  color: var(--muted);
+  background: transparent;
+  border-color: transparent;
+}
+.terminal-search [aria-pressed]:hover {
+  background: var(--panel-strong);
+}
+.terminal-search [aria-pressed='true'] {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.terminal-bottom {
+  bottom: 12px;
+  gap: 5px;
+  border-radius: 18px;
+  font-size: 12px;
+}
+.terminal-bottom svg,
+.terminal-bottom span {
+  color: var(--accent);
+}
+.terminal-bottom span {
+  padding-right: 6px;
+  border-right: 1px solid var(--line);
+}
+.terminal-bottom:hover {
+  border-color: var(--accent);
+}
+.terminal-match-active {
+  outline: 1px solid var(--accent);
+}
+.terminal-search.near-start {
+  top: auto;
+  bottom: 58px;
+}
+@container split (max-width: 375px) {
+  .terminal-search {
+    flex-wrap: wrap;
+    justify-content: end;
+    right: 8px;
+    width: calc(100% - 16px);
+  }
+  .terminal-search input {
+    flex-basis: 100%;
+  }
+  .terminal-search [role='status'] {
+    margin-right: auto;
+  }
+}
+@media (pointer: coarse) {
+  .terminal-search input {
+    height: 40px;
+    font-size: 16px;
+  }
+  .terminal-search button {
+    width: 40px;
+    height: 40px;
+  }
+  .terminal-bottom {
+    height: 40px;
+  }
+}

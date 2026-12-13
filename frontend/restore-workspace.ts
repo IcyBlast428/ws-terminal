@@ -4,12 +4,23 @@ import { RestoreQueue } from './restore-queue.js';
 import { layoutRoot } from './dom.js';
 import { createSplitDivider, setSplitRatio } from './drag.js';
 import { openFile } from './file-view.js';
-import { activateTab, createGroup, focusGroup, updateControls } from './layout.js';
+import { activateTab, createGroup, focusGroup, updateControls, togglePin } from './layout.js';
 import { normalizePath } from './paths.js';
 import { authState, desktop, groups, tabs } from './state.js';
 import { groupTabs } from './tabs.js';
 import { scheduleFitAllVisibleTerminals } from './terminal-display.js';
-import { type LayoutNode, type FileTab } from './types.js';
+import { type LayoutNode, type FileTab, type Group, type EditorPosition } from './types.js';
+
+function validPosition(value: EditorPosition | undefined): value is EditorPosition {
+  return Boolean(
+    value &&
+    typeof value.version === 'string' &&
+    value.version.length <= 256 &&
+    Number.isSafeInteger(value.cursor) &&
+    value.cursor >= 0 &&
+    [value.top, value.left].every((n) => Number.isFinite(n) && n >= 0 && n < 1e9)
+  );
+}
 
 export function restoreWorkspace() {
   if (desktop.restoredWorkspace) return;
@@ -25,6 +36,7 @@ export function restoreWorkspace() {
   if (!saved || tabs.size) return;
   const restored: FileTab[] = [];
   let restoredGroups = 0;
+  let preferred: Group | undefined;
   desktop.restoringLayout = true;
   const build = (node: LayoutNode, depth = 0): HTMLElement => {
     if (!node || depth > 8 || ++restoredGroups > 16) return createGroup(false).element;
@@ -44,12 +56,18 @@ export function restoreWorkspace() {
     const group = createGroup(false);
     focusGroup(group);
     if (node.type !== 'group') return group.element;
+    if (node.focused === true) preferred = group;
     for (const value of Array.isArray(node.files) ? node.files.slice(0, 30) : []) {
       if (restored.length >= 30) break;
       const path = normalizePath(value);
       if (!path || path === '/' || path.length > 4096 || path.includes('\0')) continue;
       const tab = openFile(path, node.viewers?.[path] || 'auto');
-      if (tab) restored.push(tab);
+      if (tab) {
+        if (Array.isArray(node.pinned) && node.pinned.includes(path)) togglePin(tab, true);
+        const position = node.positions?.[path];
+        if (tab.viewer === 'text' && validPosition(position)) tab.resumePosition = position;
+        restored.push(tab);
+      }
     }
     const members = groupTabs(group);
     const active = members.find((tab) => tab.type === 'file' && tab.path === node.active) ?? members.at(-1);
@@ -62,6 +80,11 @@ export function restoreWorkspace() {
     layoutRoot.append(build(saved));
   } finally {
     desktop.restoringLayout = false;
+  }
+  if (preferred) focusGroup(preferred);
+  for (const group of groups.values()) {
+    if (group.activeTabId)
+      tabs.get(group.activeTabId)?.tabEl.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
   loadRestoredFiles(restored);
   scheduleFitAllVisibleTerminals();

@@ -33,6 +33,7 @@ export interface Group {
   element: HTMLElement;
   content: HTMLElement;
   tabsElement: HTMLElement;
+  tabIds: string[];
   panes: HTMLElement;
   placeholder: HTMLElement;
   dropLayer: HTMLElement;
@@ -42,8 +43,23 @@ export interface Group {
   activeTabId: string | null;
 }
 
+export interface EditorPosition {
+  version: string;
+  cursor: number;
+  top: number;
+  left: number;
+}
+
 export type LayoutNode =
-  | { type: 'group'; files: string[]; viewers?: Record<string, string>; active: string | null }
+  | {
+      type: 'group';
+      files: string[];
+      viewers?: Record<string, string>;
+      active: string | null;
+      pinned?: string[];
+      positions?: Record<string, EditorPosition>;
+      focused?: boolean;
+    }
   | { type: 'split'; horizontal: boolean; ratio: number; children: LayoutNode[] };
 
 export interface TabDrag {
@@ -56,6 +72,7 @@ export interface TabDrag {
   targetGroup: Group | null;
   side: string | null;
   moveOnly: boolean;
+  insertAt?: number;
 }
 
 interface TabChrome {
@@ -94,6 +111,8 @@ export interface TerminalTab extends TabChrome {
 export interface FileTab extends TabChrome {
   type: 'file';
   path: string;
+  pinned?: boolean;
+  resumePosition?: EditorPosition;
   editor: EditorHost;
   statusEl: HTMLElement;
   messageEl: HTMLElement;
@@ -165,6 +184,7 @@ export type FileRequest = { timeout: number; path: string } & (
 export type FileClipboard = { operation: Extract<Operation, 'copy' | 'move'>; paths: string[] };
 
 export interface PickerItem {
+  kind?: 'command' | 'tab' | 'file';
   label: string;
   detail?: string;
   shortcut?: string;

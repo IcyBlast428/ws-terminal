@@ -5,12 +5,15 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>WSTerm</title>
     <link rel="stylesheet" href="/vendor/xterm.css" />
-    <link rel="stylesheet" href="/assets/app.css?v=1.6.0" />
-    <link rel="stylesheet" href="/assets/workbench-extra.css?v=1.6.0" />
-    <link rel="stylesheet" href="/assets/shell.css?v=1.6.0" />
-    <link rel="stylesheet" href="/assets/explorer.css?v=1.6.0" />
-    <link rel="stylesheet" href="/assets/editor-tools.css?v=1.6.0" />
-    <link rel="stylesheet" href="/assets/sessions.css?v=1.6.0" />
+    <link rel="stylesheet" href="/assets/app.css?v=1.7.0" />
+    <link rel="stylesheet" href="/assets/workbench-extra.css?v=1.7.0" />
+    <link rel="stylesheet" href="/assets/shell.css?v=1.7.0" />
+    <link rel="stylesheet" href="/assets/explorer.css?v=1.7.0" />
+    <link rel="stylesheet" href="/assets/editor-tools.css?v=1.7.0" />
+    <link rel="stylesheet" href="/assets/sessions.css?v=1.7.0" />
+    <link rel="stylesheet" href="/assets/tabs.css?v=1.7.0" />
+    <link rel="stylesheet" href="/assets/terminal-search.css?v=1.7.0" />
+    <link rel="stylesheet" href="/assets/picker.css?v=1.7.0" />
   </head>
   <body>
     <main class="shell-page">
@@ -70,6 +73,13 @@
             </div>
             <div class="explorer-header">
               <span id="cwdPath" hidden>等待连接</span>
+              <div class="directory-nav" role="group" aria-label="目录导航">
+                <button type="button" class="icon-button" id="directoryBack" aria-label="后退" title="后退" data-icon="arrow-left" disabled></button>
+                <button type="button" class="icon-button" id="directoryForward" aria-label="前进" title="前进" data-icon="arrow-right" disabled></button>
+                <button type="button" class="icon-button" id="directoryUp" aria-label="上一级目录" title="上一级目录" data-icon="up" disabled></button>
+                <button type="button" id="directoryHistory" aria-label="最近目录与收藏" title="最近目录与收藏" aria-haspopup="dialog" disabled><span data-icon="history"></span><span>最近与收藏</span></button>
+                <button type="button" class="icon-button" id="bookmarkCurrent" aria-label="收藏当前目录" title="收藏当前目录" data-icon="star" aria-pressed="false" disabled></button>
+              </div>
               <nav class="breadcrumbs" id="breadcrumbs" aria-label="目录面包屑"></nav>
               <form class="explorer-navigation" id="pathForm" hidden>
                 <input id="pathInput" aria-label="目录路径" value="/" autocomplete="off" list="pathSuggestions" spellcheck="false" />
@@ -114,7 +124,6 @@
               <button id="pasteEntriesButton" type="button" aria-label="粘贴到当前目录" title="粘贴到当前目录">粘贴</button>
               <button id="clearClipboardButton" class="icon-button" type="button" aria-label="清空剪贴板" title="清空剪贴板" data-icon="close"></button>
             </div>
-            <div class="bookmarks" id="bookmarks"></div>
             <div class="transfer-status" id="transferStatus" hidden></div>
             <nav class="directory-tree" id="directoryTree" aria-label="服务器目录树">
               <div class="tree-placeholder">连接后显示目录</div>
@@ -199,6 +208,6 @@
         </div>
       </form>
     </dialog>
-    <script type="module" src="/assets/app.bundle.js?v=1.6.0"></script>
+    <script type="module" src="/assets/app.bundle.js?v=1.7.0"></script>
   </body>
 </html>

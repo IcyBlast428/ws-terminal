@@ -4,6 +4,14 @@
 
 运行时不访问 CDN 或互联网。前端使用项目内的 `xterm.js`、CodeMirror 和 Lucide 图标，后端使用 Node.js、`ws` 和 `node-pty`。
 
+## 1.7.0 交互升级
+
+- 在终端里按 `Ctrl+Shift+F` 或点放大镜，查找当前终端缓冲区内的文本。用 `Enter` 和 `Shift+Enter` 跳转，点 `Aa` 区分大小写，按 `Esc` 回到终端。按字面量匹配，支持中文和自动折行，最多定位前 1000 处。查找词不写入浏览器存储。向上滚动后有新输出时，点“回到底部”继续跟随。
+- `Ctrl+Shift+P` 打开快速检索。输入文件名片段、路径、中文命令、英文命令标识或快捷键，可用空格组合关键词。按 `Alt+←/→` 在全部、标签、文件、命令之间切换。文件范围限于最近文件和当前目录已加载的条目。
+- 右键或长按文件标签可固定到本分屏左侧。拖放可排序或移动到其他分屏。焦点在标签栏时，左右键切换，按住 `Shift` 再按左右键调整顺序。清理其他文件会保留固定项、未保存或冲突的文件和终端。
+- `Ctrl+Alt+←/→` 循环切换标签，`Ctrl+Alt+E` 回到上一个标签。刷新可恢复分屏、固定顺序和当前文件。已保存且版本未变的文本文件还会恢复光标和滚动位置。布局记录不存放正文，未保存内容沿用草稿恢复流程。
+- 文件路径栏可前进、后退，快捷键是 `Ctrl+Alt+[` 和 `Ctrl+Alt+]`。最近目录仅在本页保留，登录失效时清空。星标收藏保存在当前浏览器，最多 20 个。
+
 ## 1.6.0 工作台
 
 - 点击顶栏的主机名查看连接信息。执行用户是 root 时，用户名显示为琥珀色。点“快速打开”或按 `Ctrl+Shift+P`，可以检索命令、标签、最近文件和当前目录已加载的文件。
@@ -21,7 +29,7 @@
 - 服务启动时扫描备份，在内存中维护逐路径份数与全局容量，每 10 分钟重新核对。首次需要备份的写入会等待初始化完成。请为每个服务实例使用独立的备份目录，保留既有的 `*.json` 和 `*.data` 即可升级。备份失败时停止覆盖。
 - 右键单个文件选择“历史备份”可下载原始内容。文本标签里的“历史版本”仍可对比和恢复可编辑的 UTF-8 快照。二进制或超过编辑上限的快照仅提供下载，受 `WS_TERMINAL_MAX_TRANSFER_BYTES` 限制。
 
-## 1.6.0 构建与升级
+## 1.7.0 构建与升级
 
 从源码运行时，先在项目根目录安装依赖并构建。已有离线包的用户可直接执行[离线运行检查](#制作离线包)。
 
@@ -136,7 +144,7 @@ npm test
 多阶段 `Dockerfile` 在构建阶段执行 `npm ci`、`npm run build` 和 `npm prune --omit=dev`，可以直接使用源码目录构建。运行镜像内含 Node.js、生产依赖、编译后的后端和静态资源。集群部署见 [DaemonSet 部署说明](deploy/kubernetes/README.md)。
 
 ```bash
-docker build -t ws-terminal:1.6.0 .
+docker build -t ws-terminal:1.7.0 .
 ```
 
 宿主机模式需要特权容器和宿主机 PID/网络命名空间：Terminal 进入宿主机环境，文件树访问同一宿主机文件系统。普通容器模式只操作容器自身，不能将容器内的 root 误认为宿主机 root。节点端口 8002 必须空闲，镜像 CPU 架构必须匹配；请按部署说明替换镜像地址、配置 Secret，并在目标集群验收。
@@ -202,15 +210,15 @@ bash scripts/prepare-offline-bundle.sh
 包名包含 CPU 架构、libc 和 Node ABI，例如：
 
 ```text
-ws-terminal-1.6.0-linux-x86_64-glibc-nodeabi137-offline.tgz
+ws-terminal-1.7.0-linux-x86_64-glibc-nodeabi137-offline.tgz
 ```
 
 同时会生成 SHA-256 文件。把两个文件传入内网服务器后执行：
 
 ```bash
-sha256sum -c ws-terminal-1.6.0-linux-x86_64-glibc-nodeabi137-offline.tgz.sha256
+sha256sum -c ws-terminal-1.7.0-linux-x86_64-glibc-nodeabi137-offline.tgz.sha256
 sudo mkdir -p /opt/ws-terminal
-sudo tar -xzf ws-terminal-1.6.0-linux-x86_64-glibc-nodeabi137-offline.tgz -C /opt/ws-terminal
+sudo tar -xzf ws-terminal-1.7.0-linux-x86_64-glibc-nodeabi137-offline.tgz -C /opt/ws-terminal
 cd /opt/ws-terminal
 bash scripts/check-offline-runtime.sh
 ```
@@ -378,7 +386,7 @@ curl http://服务器IP:8002/api/health
 预期结果：
 
 ```json
-{"ok":true,"name":"ws-terminal","version":"1.6.0"}
+{"ok":true,"name":"ws-terminal","version":"1.7.0"}
 ```
 
 验证登录、WebSocket 和 PTY 命令链路：
@@ -402,6 +410,8 @@ sudo bash /opt/ws-terminal/scripts/smoke-installed.sh
 草稿不代替正式备份。加密密钥与密文均在服务器上，不能防御拥有服务器 root 权限的操作者；清空浏览器站点数据会丢失恢复标识。草稿过期后不能恢复，停止服务期间不会执行清理。请通过 HTTPS 保护传输。
 
 请在隔离的测试实例中运行浏览器验收。测试会新建终端、修改临时文件并退出登录。`npm run smoke:workbench` 覆盖分屏与收起、同一进程的 PID、触屏辅助键、手机保存、分屏失效和退出失败时保留编辑。`npm run smoke:explorer` 覆盖隐藏选择、搜索、键盘与触屏操作。
+
+`npm run smoke:search` 使用真实终端检查查找、回到底部和 13 万字符的折行输出。`npm run smoke:palette` 覆盖模糊检索、输入法、键盘和大列表。`npm run smoke:tabs` 检查固定与排序、跨分屏输入隔离、撤销、恢复及文件版本变化。`npm run smoke:explorer` 还验证前进后退、收藏和重新登录。
 
 `npm run smoke:takeover` 使用两个真实页面检查接管前后的 PID、终端输入与过期请求。`npm run smoke:documents` 覆盖旧草稿恢复、多页面草稿冲突、保存中重读和重命名、异常回执及混合换行 CSV。这两组沿用下方的浏览器测试环境。
 

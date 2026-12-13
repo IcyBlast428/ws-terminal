@@ -1,3 +1,14 @@
+# 1.7.0 local acceptance
+
+The clean build ran on WSL Ubuntu 26.04 x86_64 with Node.js 22.22.1. The tests used disposable loopback services running as an unprivileged user.
+
+- The offline lockfile install, TypeScript checks and cycle checks passed for 58 browser and 26 server modules. All 105 Node tests passed with both optional benchmarks enabled.
+- Linux PTY and HTTP checks and 13 Chromium suites passed. The three new suites exercise terminal search, the command palette and tab management. The explorer suite also covers navigation history, bookmarks and login expiry.
+- A real PTY printed a single line of over 130,000 characters with a Chinese marker at a wrap boundary. Forward and backward navigation, case sensitivity, wrapped matches, misses and returning to the latest output worked. Search sent no input to the shell and triggered no clipboard writes.
+- Switching from a terminal to an image preview in another pane sent no keystrokes to the PTY. Tab moves preserved the shell PID and editor undo history. Reload restored pins, split focus and clean editor positions, and skipped stale positions after a version change.
+- Initial JavaScript was 472,915 uncompressed bytes across six modules. With 30 restored tabs, simulated slow storage and one throttled request, peak concurrent reads stayed at two and a foreground save succeeded.
+- Mobile checks used Chromium viewport and touch emulation down to 320 px. This run did not cover physical phones, native mobile keyboards, container images or a Kubernetes cluster.
+
 # 1.6.0 local acceptance
 
 The clean build ran on WSL Ubuntu 26.04 x86_64 with Node.js 22.22.1. All automated suites used disposable data and unprivileged loopback services.

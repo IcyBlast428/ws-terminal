@@ -42,35 +42,69 @@
   overflow: hidden;
 }
 #filesPanel .explorer-navigation { gap: 3px; }
-#filesPanel .breadcrumbs .icon-button { width: min(14cqw, var(--file-target)); }
+#filesPanel .directory-nav {
+  display: flex;
+  align-items: center;
+  margin-bottom: 2px;
+}
+#filesPanel .directory-nav .icon-button { width: min(18cqw, var(--file-target)); flex: none; }
+#filesPanel #directoryHistory {
+  min-width: 0;
+  height: var(--file-target);
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font-size: 12px;
+  padding: 0 5px;
+  white-space: nowrap;
+}
+#filesPanel #bookmarkCurrent[aria-pressed="true"] { color: var(--warning); background: transparent; }
+#bookmarkCurrent[aria-pressed="true"] svg { fill: currentColor; }
+#filesPanel .breadcrumbs .icon-button { width: min(16cqw, var(--file-target)); }
 #filesPanel .breadcrumb-parts {
   flex: 1;
   min-width: 0;
   display: flex;
-  gap: 0;
   align-items: center;
-  overflow-x: auto;
-  scrollbar-width: none;
-  overscroll-behavior-x: contain;
+  background: var(--surface);
+  border-radius: 6px;
 }
-#filesPanel .breadcrumb-parts button {
-  flex: none;
+#filesPanel .breadcrumb-parts :is(button, select) {
+  display: flex;
+  align-items: center;
   min-width: 0;
-  max-width: 100%;
   height: var(--file-target);
-  padding: 0 5px;
+  padding: 0 4px;
   font-size: 12px;
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
-#filesPanel .breadcrumb-parts button:nth-child(n + 3)::before {
-  display: inline-block;
-  margin-right: 6px;
+#filesPanel .breadcrumb-parts select {
+  flex: none;
+  appearance: none;
+  width: min(13cqw, var(--file-target));
+  text-align: center;
+  border: none;
+  background: var(--surface);
+  color: var(--muted);
+  cursor: pointer;
+}
+#filesPanel .breadcrumb-parts select:hover { background: var(--panel-strong); }
+#filesPanel .breadcrumb-parts button span { overflow: hidden; text-overflow: ellipsis; }
+#filesPanel .breadcrumb-parts button:not([aria-current]) { max-width: 38%; flex: none; }
+#filesPanel .breadcrumb-parts [aria-current] {
+  color: var(--text);
+  font-weight: 550;
+  flex: 1;
+  gap: 5px;
+}
+#filesPanel .breadcrumb-parts select ~ [aria-current]::before {
   content: '/';
   color: var(--muted);
 }
-#filesPanel .breadcrumb-parts [aria-current] { color: var(--text); font-weight: 550; }
+#filesPanel .breadcrumb-parts svg { color: var(--muted); width: 13px; margin-left: auto; }
+
 #filesPanel :is(#pathInput, #treeFilter) { min-width: 0; width: 0; flex: 1; font-size: 13px; color: var(--text); }
 #filesPanel #pathInput {
   height: var(--file-target);
@@ -157,29 +191,31 @@
 #filesPanel #hiddenSelection { color: var(--warning); padding-left: 5px; }
 #filesPanel #deleteEntriesButton:not(:disabled) { color: var(--danger); }
 #filesPanel :is(.clipboard-row,.transfer-status) span { min-width: 0; flex: 1; overflow-wrap: anywhere; }
-#filesPanel .bookmarks:not(:empty) {
-  display: flex;
-  flex-wrap: nowrap;
-  align-items: center;
-  gap: 2px;
-  margin: 0 var(--file-space) 5px;
-  padding: 0;
-  overflow-x: auto;
-}
-#filesPanel .bookmarks:empty { display: none; }
-#filesPanel .bookmarks button {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  max-width: 90%;
+.utility-dialog:has(.directory-list) { width: min(490px, calc(100vw - 24px)); }
+.directory-list h3, .directory-list p {
+  color: var(--muted);
   margin: 0;
-  padding: 0 5px;
+  padding: 6px 8px;
   font-size: 12px;
-  height: var(--file-target);
-  flex: none;
 }
-#filesPanel .bookmarks button svg { flex: none; width: 13px; color: var(--warning); }
-#filesPanel .bookmarks span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.directory-list h3:not(:first-child) { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 12px; }
+.directory-list > div { display: flex; align-items: center; }
+.directory-list button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  padding: 6px 8px;
+  height: auto;
+  min-height: 34px;
+}
+.directory-list button:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.directory-list button svg { color: var(--muted); }
+.directory-list button[aria-current] { color: var(--accent); }
+.directory-list button:hover { background: var(--panel-strong); }
+.directory-list .icon-button { width: 34px; }
 
 #filesPanel .directory-tree {
   flex: 1 0 72px;
@@ -296,7 +332,13 @@
 #treeContextMenu button.danger { color: var(--danger); }
 #treeContextMenu :is([data-action="copy"], [data-action="copy-path"], [data-action="delete"]) { margin-top: 5px; }
 
+@container file-panel (max-width: 245px) {
+  #filesPanel .breadcrumb-parts select + button { display: none; }
+  #filesPanel .breadcrumb-parts [aria-current]::before { display: none; }
+}
 @container file-panel (max-width: 220px) {
+  #filesPanel #directoryHistory { width: var(--file-target); }
+  #filesPanel #directoryHistory span:last-child { display: none; }
   #filesPanel .explorer-filters label { display: none; }
   #filesPanel .tree-size { max-width: 27%; }
   #filesPanel .tree-row { padding-left: min(14%, calc(1px + var(--tree-depth, 0) * 9px)); }
@@ -313,6 +355,16 @@
   #filesPanel .tree-action { opacity: 1; }
   #filesPanel .tree-main { grid-template-columns: 22px 17px minmax(0, 1fr); }
   #filesPanel input[type="checkbox"] { min-width: 20px; width: 20px; height: 20px; }
+  .directory-list button { min-height: 42px; }
+  .directory-list .icon-button { width: 42px; }
+  @container file-panel (max-width: 300px) {
+    #filesPanel .breadcrumb-parts select + button { display: none; }
+    #filesPanel .breadcrumb-parts [aria-current]::before { display: none; }
+  }
+  @container file-panel (max-width: 285px) {
+    #filesPanel #directoryHistory { width: var(--file-target); }
+    #filesPanel #directoryHistory span:last-child { display: none; }
+  }
   #treeContextMenu button { height: 42px; }
   #filesPanel :is(#pathInput, #treeFilter) { font-size: 16px; }
 }

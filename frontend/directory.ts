@@ -1,6 +1,8 @@
 import { statusOf } from './http.js';
 import type { FileQueries, DirectoryEntry } from '../shared/filesystem.js';
 import { byId, cwdPathEl, pathInput, treeContextMenu, treeFilter } from './dom.js';
+import { clearHistory, historyTarget, recordVisit, showLocations } from './directory-history.js';
+import { showPanel } from './sidebar.js';
 import { WorkbenchIcons } from './icons.js';
 import { queryFile } from './filesystem-api.js';
 import {
@@ -34,6 +36,7 @@ export function onFileSelected(handler: (path: string) => void) {
 }
 
 export function editDirectoryPath() {
+  if (!authState.authenticated) return;
   byId('breadcrumbs').hidden = true;
   byId('pathForm').hidden = false;
   pathInput.value = explorer.currentCwd;
@@ -54,6 +57,11 @@ function finishPathEditing() {
 export function setupExplorer() {
   setupTreeNavigation(toggleDirectory, hideTreeContextMenu);
   setupSelection();
+  byId('directoryBack').addEventListener('click', () => navigateHistory(-1));
+  byId('directoryForward').addEventListener('click', () => navigateHistory(1));
+  byId('directoryUp').addEventListener('click', () => navigateDirectory(dirname(explorer.currentCwd)));
+  byId('directoryHistory').addEventListener('click', showDirectoryHistory);
+  byId('bookmarkCurrent').addEventListener('click', () => toggleBookmark(explorer.currentCwd));
   const cancel = () => {
     finishPathEditing();
     byId('editPathButton').focus();
@@ -332,6 +340,7 @@ function makeTreeNode(entry: DirectoryEntry, depth: number) {
   action.setAttribute('aria-label', `${entry.name} 操作`);
   row.append(checkbox, main, size, action);
   item.append(row);
+  main.disabled = action.disabled = !authState.authenticated;
   main.addEventListener('click', (event) => {
     // Expanding from the chevron leaves the working directory and selection
     // unchanged, including entries hidden by folding a selected branch.
@@ -349,11 +358,12 @@ function makeTreeNode(entry: DirectoryEntry, depth: number) {
       openFile(entry.path);
       return;
     }
-    explorer.currentCwd = entry.path;
-    finishPathEditing();
-    cwdPathEl.textContent = entry.path;
-    cwdPathEl.title = entry.path;
-    toggleDirectory(entry.path);
+    // Clicking a name enters the directory. The chevron controls folding,
+    // including when a double-click targets an already open directory.
+    setCurrentDirectory(entry.path);
+    expandedDirectories.add(entry.path);
+    loadDirectory(entry.path);
+    renderDirectoryTree();
   });
   action.addEventListener('click', (event) => {
     event.stopPropagation();
@@ -429,6 +439,7 @@ export function renderDirectoryTree() {
 }
 
 function showTreeContextMenu(entry: DirectoryEntry, x: number, y: number) {
+  if (!authState.authenticated) return;
   explorer.contextEntry = entry;
   for (const button of treeContextMenu.querySelectorAll('button')) {
     const action = button.dataset.action || '';
@@ -463,37 +474,74 @@ export function hideTreeContextMenu() {
   explorer.contextEntry = null;
 }
 
-export function navigateDirectory(value: string) {
-  const target = normalizePath(value);
-  if (!target || !authState.authenticated) return;
+export function resetDirectoryNavigation() {
+  clearPendingDirectoryRequests();
+  clearTimeout(explorer.searchTimer);
+  directoryCache.clear();
+  expandedDirectories.clear();
+  clearHistory();
+  hideTreeContextMenu();
   clearSelection();
-  explorer.treeRoot = target;
+  explorer.fileClipboard = null;
+  explorer.treeRoot = '/';
+  treeFilter.value = '';
+  setCurrentDirectory('/');
+  renderDirectoryTree();
+}
+
+function setCurrentDirectory(target: string, step?: -1 | 1) {
+  recordVisit(target, step);
   explorer.currentCwd = target;
   finishPathEditing();
   cwdPathEl.textContent = target;
   cwdPathEl.title = target;
+}
+
+export function navigateDirectory(value: string) {
+  const target = normalizePath(value);
+  if (!target || !authState.authenticated) return;
+  openDirectory(target);
+}
+
+function openDirectory(target: string, step?: -1 | 1) {
+  clearSelection();
+  hideTreeContextMenu();
+  clearTimeout(explorer.searchTimer);
+  explorer.treeRoot = target;
+  setCurrentDirectory(target, step);
   treeFilter.value = '';
   expandedDirectories.add(target);
   loadDirectory(target, true);
   renderDirectoryTree();
 }
 
+export function canNavigateHistory(step: -1 | 1) {
+  return authState.authenticated && Boolean(historyTarget(step));
+}
+
+export function navigateHistory(step: -1 | 1) {
+  if (!canNavigateHistory(step)) return;
+  showPanel('files');
+  openDirectory(historyTarget(step), step);
+}
+
+export function showDirectoryHistory() {
+  if (!authState.authenticated) return;
+  showPanel('files');
+  showLocations(navigateDirectory, toggleBookmark);
+}
+
 export function renderBookmarks() {
-  const container = byId('bookmarks');
-  container.replaceChildren();
-  for (const value of explorer.bookmarkPaths) {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.title = value;
-    const label = document.createElement('span');
-    label.textContent = basename(value);
-    button.append(WorkbenchIcons('star'), label);
-    button.addEventListener('click', () => navigateDirectory(value));
-    container.append(button);
-  }
+  const star = byId<HTMLButtonElement>('bookmarkCurrent');
+  const saved = authState.authenticated && explorer.bookmarkPaths.includes(explorer.currentCwd);
+  star.disabled = !authState.authenticated;
+  star.setAttribute('aria-pressed', String(saved));
+  star.title = saved ? '取消收藏当前目录' : '收藏当前目录';
+  star.setAttribute('aria-label', star.title);
 }
 
 export function toggleBookmark(value: string) {
+  if (!authState.authenticated) return;
   explorer.bookmarkPaths = explorer.bookmarkPaths.includes(value)
     ? explorer.bookmarkPaths.filter((item) => item !== value)
     : [...explorer.bookmarkPaths, value].slice(-20);
@@ -515,38 +563,58 @@ export function invalidateDirectory(pathValue: string) {
 }
 
 function renderBreadcrumbs() {
+  for (const step of [-1, 1] as const) {
+    const button = byId<HTMLButtonElement>(step === -1 ? 'directoryBack' : 'directoryForward');
+    const label = step === -1 ? '后退 (Ctrl+Alt+[)' : '前进 (Ctrl+Alt+])';
+    button.disabled = !canNavigateHistory(step);
+    button.title = button.disabled ? label : label + ' · ' + historyTarget(step);
+  }
+  byId<HTMLButtonElement>('directoryUp').disabled = !authState.authenticated || explorer.currentCwd === '/';
+  byId<HTMLButtonElement>('directoryHistory').disabled = !authState.authenticated;
+  renderBookmarks();
   const container = byId('breadcrumbs');
-  container.replaceChildren();
-  const up = iconButton('up', '上一级目录', () => navigateDirectory(dirname(explorer.currentCwd)));
-  up.disabled = !authState.authenticated || explorer.currentCwd === '/';
-  container.append(up);
+  const current = container.querySelector<HTMLButtonElement>('[aria-current]');
+  if (current?.title === explorer.currentCwd && current.disabled === !authState.authenticated) return;
   const parts = document.createElement('div');
   parts.className = 'breadcrumb-parts';
-  container.append(parts);
-  for (const item of WorkbenchModel.breadcrumbs(explorer.currentCwd)) {
+  const crumbs = WorkbenchModel.breadcrumbs(explorer.currentCwd);
+  // Keep the parent directly accessible. Older ancestors move to a native
+  // menu so a narrow sidebar never shows fragments of off-screen segments.
+  if (crumbs.length > 2) {
+    const ancestors = document.createElement('select');
+    ancestors.title = '上级目录';
+    ancestors.setAttribute('aria-label', ancestors.title);
+    ancestors.add(new Option('…', '', true, true));
+    ancestors.options[0].disabled = true;
+    for (const item of crumbs.slice(0, -1).reverse()) ancestors.add(new Option(item.path, item.path));
+    ancestors.addEventListener('change', () => navigateDirectory(ancestors.value));
+    parts.append(ancestors);
+  }
+  for (const item of crumbs.slice(-2)) {
     const button = document.createElement('button');
     button.type = 'button';
-    button.textContent = item.name;
     button.title = item.path;
     button.setAttribute('aria-label', `打开目录 ${item.path}`);
-    button.disabled = !authState.authenticated;
+    const name = document.createElement('span');
+    name.textContent = item.name;
+    button.append(name);
     if (item.path === explorer.currentCwd) {
+      button.id = 'editPathButton';
       button.setAttribute('aria-current', 'location');
       button.setAttribute('aria-label', `编辑目录路径 ${item.path}`);
       button.addEventListener('click', editDirectoryPath);
+      button.append(WorkbenchIcons('rename'));
     } else button.addEventListener('click', () => navigateDirectory(item.path));
     parts.append(button);
   }
-  const edit = iconButton('rename', '编辑目录路径', editDirectoryPath);
-  edit.id = 'editPathButton';
-  container.append(
-    edit,
+  container.replaceChildren(
+    parts,
     iconButton('copy', '复制当前目录路径', () => copyText(explorer.currentCwd)),
     iconButton('terminal', '在当前目录新建终端', () =>
       createTerminal(focusedGroup(), null, explorer.currentCwd)
     )
   );
-  parts.scrollLeft = parts.scrollWidth;
+  for (const button of container.querySelectorAll('button')) button.disabled = !authState.authenticated;
 }
 
 export async function completePath() {

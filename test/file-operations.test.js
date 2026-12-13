@@ -4,9 +4,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const { FileService } = require('../server/src/file-service');
-const { renameEntry } = require('../server/src/terminal-manager');
-const { topLevelPaths, breadcrumbs } = require('../public/assets/workbench-model');
+const { FileService } = require('../server/build/file-service');
+const { renameEntry } = require('../server/build/filesystem');
+const { topLevelPaths, breadcrumbs } = require('./build/workbench-model');
 
 async function fixture(run) {
   const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'ws-terminal-operations-'));

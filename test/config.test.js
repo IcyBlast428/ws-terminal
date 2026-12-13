@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { readConfig, splitShellArgs } = require('../server/src/config');
+const { readConfig, splitShellArgs } = require('../server/build/config');
 
 const VALID_TOKEN = '0123456789abcdefghijklmnop';
 
@@ -49,4 +49,14 @@ test('requires an explicit second switch before disabling auth', () => {
 
 test('splits quoted shell arguments', () => {
   assert.deepEqual(splitShellArgs('-l -c "echo ok"'), ['-l', '-c', 'echo ok']);
+});
+
+test('raising the HTTP editor limit does not raise the terminal frame limit', () => {
+  const env = { WS_TERMINAL_TOKEN: VALID_TOKEN, WS_TERMINAL_MAX_INPUT_BYTES: '4096' };
+  const small = readConfig(['node', 'server'], { ...env, WS_TERMINAL_MAX_FILE_BYTES: '4096' });
+  const large = readConfig(['node', 'server'], { ...env, WS_TERMINAL_MAX_FILE_BYTES: '8388608' });
+  assert.ok(small.maxClientMessageBytes < large.maxClientMessageBytes);
+  assert.equal(small.maxTerminalMessageBytes, large.maxTerminalMessageBytes);
+  const input = JSON.stringify({ type: 'input', data: '\x01'.repeat(large.maxInputBytes) });
+  assert.ok(Buffer.byteLength(input) <= large.maxTerminalMessageBytes);
 });

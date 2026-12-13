@@ -4,6 +4,37 @@
 
 运行时不访问 CDN 或互联网。前端使用项目内的 `xterm.js`、CodeMirror 和 Lucide 图标，后端使用 Node.js、`ws` 和 `node-pty`。
 
+## 1.4.0 构建与升级
+
+从源码运行时，先在项目根目录安装依赖并构建。已有离线包的用户可直接执行[离线运行检查](#制作离线包)。
+
+```bash
+npm ci
+npm run build
+npm test
+```
+
+配置访问令牌和工作目录后执行 `npm start`，详见[直接监听 8002](#直接监听-8002)。每次修改 TypeScript 源码后重新构建。升级前请保存文件并结束重要任务，服务重启将结束现有终端。升级后刷新浏览器页面。
+
+- 前端模块位于 `frontend/`，后端模块位于 `server/src/`，文件和终端协议类型位于 `shared/`。`tsconfig.frontend.json` 和 `tsconfig.server.json` 分别配置两端的类型检查。
+- `npm run build` 生成 `server/build/index.js` 及后端模块、工作区脚本 `public/assets/app.bundle.js`、登录脚本 `public/assets/auth.bundle.js` 和测试模块 `test/build/`。编译目录和前端应用脚本由构建生成，不提交到 Git。离线包包含这些产物，目标机无需安装 TypeScript。
+- `npm run check` 检查严格类型和运行时循环依赖。开发环境执行 `npm test` 会先重新构建，离线环境直接检查并使用包内的产物。
+- 升级 systemd 服务时请更新 [ws-terminal.service](deploy/ws-terminal.service)，执行 `sudo systemctl daemon-reload` 和 `sudo systemctl restart ws-terminal`。自定义启动器建议改用 `server/build/index.js`。Linux 下的旧入口 `server/src/index.js` 保留为指向编译结果的符号链接，完成构建后即可使用。保留原有配置、备份目录和草稿密钥。
+- 文件操作统一通过 HTTP。终端 WebSocket `/ws/terminal` 只接收 `input`、`resize`、`ack` 和 `close` 指令。使用旧版 `fs:*` 消息的自定义客户端需要切换到下表中的 HTTP 接口，继续携带登录会话。文件和目录路径均为绝对路径。
+
+| 操作 | HTTP 接口 | 请求内容 |
+| --- | --- | --- |
+| 列出目录 | `GET /api/filesystem/list` | 查询参数 `path`，续页时带上 `offset` 和 `revision` |
+| 读取文本 | `POST /api/filesystem/read` | JSON 字段 `path`，返回内容和 `version` |
+| 保存文本 | `POST /api/filesystem/write` | JSON 字段 `path`、`content`、`expectedVersion`，版本冲突返回 409 |
+| 新建、重命名、删除 | `POST /api/filesystem/mutate` | JSON 字段 `operation` 和 `path`，新建与重命名时附带 `name` |
+
+### 模块边界
+
+- `frontend/app.ts` 连接页面事件和模块回调。目录树、分屏和编辑器通过入口注册打开文件、关闭标签等行为，避免模块相互导入。`frontend/filesystem-api.ts` 负责文件请求、传输和草稿，统一处理路径编码、版本字段和登录失效。
+- `server/src/index.ts` 组装服务。HTTP 路由分发到 `filesystem-api.ts`，所有文件请求共用并发限制。终端由 `terminal-socket.ts` 处理连接，`terminal-session.ts` 管理 PTY 生命周期，`terminal-output.ts` 负责回放和流量控制。
+- 新增文件接口时，先更新 `shared/filesystem.d.ts` 中的查询或请求体和响应类型，再实现服务端路由和客户端调用。HTTP 入口仍需校验收到的数据。测试覆盖客户端编码、服务端路由和真实文件操作。
+
 ## 1.3.2 可靠性修复
 
 - 接管终端时旧页面只关闭本地视图。重连与结束请求校验连接版本，避免旧页面误关或抢回会话。断线回放与实时输出共用流控窗口，超长粘贴会提示并拒绝整条输入，保留终端。
@@ -84,10 +115,10 @@
 
 ## 镜像与 DaemonSet
 
-已提供多阶段 `Dockerfile` 和 [DaemonSet 部署说明](deploy/kubernetes/README.md)。镜像内含 Node.js 和 Linux PTY 模块，不要求目标节点安装 Node.js 或 npm。
+多阶段 `Dockerfile` 在构建阶段执行 `npm ci`、`npm run build` 和 `npm prune --omit=dev`，可以直接使用源码目录构建。运行镜像内含 Node.js、生产依赖、编译后的后端和静态资源。集群部署见 [DaemonSet 部署说明](deploy/kubernetes/README.md)。
 
 ```bash
-docker build -t ws-terminal:1.3.2 .
+docker build -t ws-terminal:1.4.0 .
 ```
 
 宿主机模式需要特权容器和宿主机 PID/网络命名空间：Terminal 进入宿主机环境，文件树访问同一宿主机文件系统。普通容器模式只操作容器自身，不能将容器内的 root 误认为宿主机 root。节点端口 8002 必须空闲，镜像 CPU 架构必须匹配；请按部署说明替换镜像地址、配置 Secret，并在目标集群验收。
@@ -133,38 +164,42 @@ docker build -t ws-terminal:1.3.2 .
 ## 环境要求
 
 - Linux x86_64 或 arm64
-- Node.js 20 或更高版本
-- 可选：Nginx、systemd
-- 目标机安装 `node-pty` 时需要 Python 3、`make`、GCC/G++
+- 源码构建推荐 Node.js 22.13 以上的 22.x 或 Node.js 24，使用 npm 安装包含开发依赖的完整依赖树
+- 编译 `node-pty` 的 Linux 构建机需要 Python 3、`make`、GCC/G++
+- 离线包目标机需要与构建机兼容的 Node.js、libc 和 GNU coreutils。容器镜像已包含运行时
+- 可选的反向代理与服务管理工具为 Nginx 和 systemd
 
 ## 制作离线包
 
 在能够联网且架构与目标服务器一致的 Linux 机器上执行：
 
 ```bash
-npm ci --omit=dev
+npm ci
+npm run build
+npm prune --omit=dev
+npm test
 bash scripts/prepare-offline-bundle.sh
 ```
 
 包名包含 CPU 架构、libc 和 Node ABI，例如：
 
 ```text
-ws-terminal-1.3.2-linux-x86_64-glibc-nodeabi137-offline.tgz
+ws-terminal-1.4.0-linux-x86_64-glibc-nodeabi137-offline.tgz
 ```
 
 同时会生成 SHA-256 文件。把两个文件传入内网服务器后执行：
 
 ```bash
-sha256sum -c ws-terminal-1.3.2-linux-x86_64-glibc-nodeabi137-offline.tgz.sha256
+sha256sum -c ws-terminal-1.4.0-linux-x86_64-glibc-nodeabi137-offline.tgz.sha256
 sudo mkdir -p /opt/ws-terminal
-sudo tar -xzf ws-terminal-1.3.2-linux-x86_64-glibc-nodeabi137-offline.tgz -C /opt/ws-terminal
+sudo tar -xzf ws-terminal-1.4.0-linux-x86_64-glibc-nodeabi137-offline.tgz -C /opt/ws-terminal
 cd /opt/ws-terminal
 bash scripts/check-offline-runtime.sh
 ```
 
-实际 ABI 数字以生成的文件名为准。检查脚本会验证 CPU 架构、libc、glibc 最低版本、Node ABI 和 `node-pty` 原生模块。
+实际 ABI 数字以生成的文件名为准。检查脚本会验证编译产物、CPU 架构、libc、glibc 最低版本、Node ABI、`node-pty` 原生模块、`ws` 和 GNU `mv`。
 
-生成的前端资源已随源码提交，制作离线包不需要重新编译。如果修改 `public/source/editor.js`，先在构建机执行 `npm ci` 和 `npm run build`，再打包。离线包不包含 Node.js 运行时；目标机需预装相匹配的 Node.js，或改用包含运行时的容器镜像。
+离线包包含源码、构建配置、部署脚本和已编译的运行及测试文件。解压后可直接执行 `npm test`，配置完成后执行 `npm start`。请勿在离线目标机执行 `npm ci`，它会替换包中已有的依赖。要重新编译，请在构建机上重新执行完整构建步骤。
 
 ## Nginx + systemd 部署
 
@@ -220,7 +255,7 @@ http://服务器IP:8002
 
 启用防火墙时，只需向可信内网开放 TCP 8002。后端 8765 仅监听回环地址。
 
-在 WSL Ubuntu 24.04 中试运行时，安装 Nginx 后可直接执行：
+在启用 systemd 的 WSL Ubuntu 上安装 Nginx 后，可从已构建的项目目录或解压后的离线包安装服务。
 
 ```bash
 sudo bash scripts/install-wsl-demo.sh "$PWD"
@@ -246,12 +281,11 @@ sudo bash /opt/ws-terminal/scripts/set-token.sh 'replace-with-your-own-strong-to
 
 ## 直接监听 8002
 
-不使用 Nginx 时，复制 `.env.example` 为 `.env`，设置随机 token，然后执行：
+在已构建的项目目录或解压后的离线包内，首次运行请复制 `.env.example` 为 `.env` 并设置随机 `WS_TERMINAL_TOKEN`。已有 `.env` 可继续使用。仅在本机开发时把 `WS_TERMINAL_HOST` 设为 `127.0.0.1`。普通用户还需将 `WS_TERMINAL_CWD`、`WS_TERMINAL_BACKUP_DIR` 和 `WS_TERMINAL_DRAFT_DIR` 设置为当前用户有权限访问的绝对路径。
 
 ```bash
 chmod 600 .env
-npm ci --omit=dev
-bash scripts/start.sh
+npm start
 ```
 
 `.env.example` 默认配置为：
@@ -261,7 +295,7 @@ WS_TERMINAL_HOST=0.0.0.0
 WS_TERMINAL_PORT=8002
 ```
 
-`start.sh` 不会覆盖 `.env`，命令行或已有环境变量仍具有更高优先级。
+也可以用 `bash scripts/start.sh` 在启动前检查构建产物。两种方式都保留 `.env`，命令行或已有环境变量仍具有更高优先级。
 
 ## HTTPS
 
@@ -278,9 +312,9 @@ WS_TERMINAL_PORT=8002
 | `WS_TERMINAL_CWD` | 服务用户家目录 | terminal 初始目录 |
 | `WS_TERMINAL_MAX_SESSIONS` | `8` | 最大并发 terminal 数 |
 | `WS_TERMINAL_MAX_DIRECTORY_ENTRIES` | `500` | 目录树单次最多返回的条目数 |
-| `WS_TERMINAL_MAX_DIRECTORY_REQUESTS` | `4` | 每个 terminal 最多并发目录请求数 |
+| `WS_TERMINAL_MAX_DIRECTORY_REQUESTS` | `4` | 计入服务共享的文件系统并发上限 |
 | `WS_TERMINAL_MAX_FILE_BYTES` | `1048576` | 单个文本文件读取和保存大小上限 |
-| `WS_TERMINAL_MAX_FILE_REQUESTS` | `2` | 每个 terminal 最多并发文件操作数 |
+| `WS_TERMINAL_MAX_FILE_REQUESTS` | `2` | 与目录请求额度相加，默认合计 6 个并发请求 |
 | `WS_TERMINAL_IDLE_TIMEOUT_SECONDS` | `3600` | 无用户输入后的关闭时间 |
 | `WS_TERMINAL_MAX_SESSION_SECONDS` | `28800` | 单个 terminal 最长时间 |
 | `WS_TERMINAL_LOGIN_TTL_SECONDS` | `28800` | 浏览器登录有效期 |
@@ -304,7 +338,7 @@ WS_TERMINAL_PORT=8002
 
 ## 权限说明
 
-terminal 中的命令默认以 `root` 执行，可以读写整台服务器。程序和 token 文件也由 root 持有，因此 root terminal 本身能够读取和修改它们；访问 token 是唯一的登录边界，不应通过聊天、URL 或日志传播。
+直接运行时，终端命令和文件操作使用启动服务的用户权限。随附的 systemd 和宿主机 DaemonSet 配置使用 `root`，可读写整台服务器，包括程序和 token 文件。请勿通过聊天、URL 或日志传播 token。
 
 左侧目录树和文本编辑通过登录会话保护的 HTTP 接口独立工作，不依赖任何 Terminal WebSocket。页面打开后从 `/` 开始按需读取；点击目录只改变文件浏览位置，Terminal 中执行 `cd` 不会联动目录树。符号链接不会自动递归展开，避免目录环。
 
@@ -326,7 +360,7 @@ curl http://服务器IP:8002/api/health
 预期结果：
 
 ```json
-{"ok":true,"name":"ws-terminal","version":"1.3.2"}
+{"ok":true,"name":"ws-terminal","version":"1.4.0"}
 ```
 
 验证登录、WebSocket 和 PTY 命令链路：
@@ -355,14 +389,14 @@ sudo bash /opt/ws-terminal/scripts/smoke-installed.sh
 
 Linux 开发测试：`npm ci` 后运行 `npm run build`、`npm run check`、`npm test`。浏览器验收还需在测试机单独安装 Playwright/浏览器，设置 `WS_TERMINAL_TEST_URL` 和 `WS_TERMINAL_TEST_TOKEN` 后执行 `npm run smoke:browser`、`npm run smoke:workflows`、`npm run smoke:workspace`、`npm run smoke:previews`。预览验收覆盖独立登录、设置持久化、键位与缩进、Markdown 隔离、JSON/CSV 安全、图片及 PDF 实际像素和翻页，并检查没有外网请求。可通过 `WS_TERMINAL_PLAYWRIGHT_PATH` 指定现有 `playwright-core` 模块，通过 `WS_TERMINAL_BROWSER_PATH` 指定浏览器，截图默认写入忽略提交的 `test-results/`。这些是测试依赖，不是离线运行依赖。
 
-前端打包组件的许可证见 [第三方声明](public/assets/THIRD-PARTY-NOTICES.txt)。实际令牌、运行配置、依赖目录、离线包和截图不应提交到源码仓库。
+构建后可在 `public/assets/THIRD-PARTY-NOTICES.txt` 查看前端打包组件的许可证。实际令牌、运行配置、依赖目录、离线包和截图不应提交到源码仓库。
 
 ## 当前边界
 
 - 网络中断支持原 PTY 重连；刷新不自动恢复终端标签，可在会话列表手动恢复；遗留会话会在保留期到期后关闭。服务或 Pod 重启会结束全部 PTY
 - 文本编辑仅支持 UTF-8，不提供二进制编辑；上传/下载可以处理二进制文件
 - 文件路径、分屏布局、收藏、字号及随机草稿标识保存在当前浏览器中，不包含文件内容或令牌；草稿正文仅在手动开启后加密保存在服务器
-- 所有 terminal 都以同一个 root 用户运行，不提供多用户权限映射
+- 同一服务的所有 terminal 共用操作系统身份，不提供多用户权限映射
 - 页面操作记录为当前进程最近 200 条；完整元数据日志输出到 systemd journal 或容器日志，不记录命令内容，不构成不可篡改的审计系统
 - 自动备份用于撤销编辑/覆盖上传，不是整机备份；删除文件前仍须自行确认和备份
 - DaemonSet 模板需要在目标集群验证准入策略、SELinux/AppArmor、节点架构和宿主机 shell；本地容器验证不等于集群验收

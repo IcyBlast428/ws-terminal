@@ -1,3 +1,13 @@
+# 1.4.0 local acceptance
+
+Validated on WSL Ubuntu 26.04 x86_64 with Node.js 22.22.1 and an unprivileged user.
+
+- A clean installation from the lockfile passed strict TypeScript checks. The runtime import graph had no cycles across 38 browser modules and 20 server modules.
+- All 69 tests passed in the development installation and in the extracted production-only offline bundle. The archive passed SHA-256 and runtime compatibility checks.
+- The Linux PTY and HTTP smoke test and all seven browser suites passed on separate loopback instances. Chromium 158 exercised the clean build and Chromium 140 exercised the extracted offline bundle.
+- The tests cover rejection of WebSocket file messages, HTTP request encoding and errors, file and draft conflicts, terminal takeover and reconnect, workspace restoration, keyboard editing, tab focus, transfers and offline previews.
+- The Docker engine was unavailable. Container, privileged host mode and Kubernetes cluster behavior remain unverified for this release.
+
 # 1.3.2 local acceptance
 
 The release was tested on WSL Ubuntu 26.04 x86_64 with Node.js 22.22.1 as an unprivileged user.

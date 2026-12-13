@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const { loadEnvFile, sanitizedEnvironment } = require('../server/src/env-file');
+const { loadEnvFile, sanitizedEnvironment } = require('../server/build/env-file');
 
 test('loads env values without replacing existing values', (context) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'ws-terminal-test-'));

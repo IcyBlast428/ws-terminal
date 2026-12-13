@@ -5,9 +5,9 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { PassThrough } = require('node:stream');
-const { FileService, previewType } = require('../server/src/file-service');
-const { normalize, defaults } = require('../public/assets/preferences');
-const { createStaticHandler, applySecurityHeaders } = require('../server/src/static');
+const { FileService, previewType } = require('../server/build/file-service');
+const { normalize, defaults } = require('./build/preferences');
+const { createStaticHandler, applySecurityHeaders } = require('../server/build/static');
 
 test('preferences whitelist values, bound numbers and never retain unrelated data', () => {
   assert.deepEqual(normalize(null), defaults);

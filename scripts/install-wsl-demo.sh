@@ -13,12 +13,14 @@ CONFIG_FILE="$CONFIG_DIR/ws-terminal.env"
 SERVICE_FILE="/etc/systemd/system/ws-terminal.service"
 NGINX_FILE="/etc/nginx/conf.d/ws-terminal.conf"
 
-for required_file in package.json server/src/index.js deploy/ws-terminal.service deploy/nginx-ws-terminal.conf; do
+for required_file in package.json scripts/check-build.sh deploy/ws-terminal.service deploy/ws-terminal.env.example deploy/nginx-ws-terminal.conf; do
   if [[ ! -f "$SOURCE_DIR/$required_file" ]]; then
     echo "Invalid project directory: missing $required_file" >&2
     exit 1
   fi
 done
+
+bash "$SOURCE_DIR/scripts/check-build.sh"
 
 if ! command -v nginx >/dev/null 2>&1; then
   echo "Nginx is not installed." >&2
@@ -26,7 +28,9 @@ if ! command -v nginx >/dev/null 2>&1; then
 fi
 
 install -d -o root -g root -m 0755 "$INSTALL_DIR"
-cp -a "$SOURCE_DIR/." "$INSTALL_DIR/"
+if [[ ! "$SOURCE_DIR" -ef "$INSTALL_DIR" ]]; then
+  cp -a "$SOURCE_DIR/." "$INSTALL_DIR/"
+fi
 chown -R root:root "$INSTALL_DIR"
 chmod -R go-w "$INSTALL_DIR"
 if [[ -f "$INSTALL_DIR/.env" ]]; then chmod 600 "$INSTALL_DIR/.env"; fi

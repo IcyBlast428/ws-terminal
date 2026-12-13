@@ -2,8 +2,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const EventEmitter = require('node:events');
-const { readConfig } = require('../server/src/config');
-const { TerminalManager } = require('../server/src/terminal-manager');
+const { readConfig } = require('../server/build/config');
+const { TerminalManager } = require('../server/build/terminal-manager');
 
 class Socket extends EventEmitter {
   constructor() { super(); this.readyState = 1; this.bufferedAmount = 0; this.messages = []; }
@@ -143,4 +143,22 @@ test('socket drain flushes queued replay, detaching resets the cursor without dr
   third.input({ type: 'ack', sequence: 3 });
   assert.deepEqual(third.sequences(), [3, 4]);
   assert.equal(term.paused, false);
+});
+
+test('legacy filesystem frames cannot invoke file operations or send input to a PTY', { skip: process.platform !== 'linux' }, async t => {
+  const { first, term } = simulatedSession(t);
+  const initialMessages = first.messages.length;
+  const files = require('../server/build/filesystem');
+  const methods = ['listDirectory', 'readTextFile', 'writeTextFile', 'createEntry', 'renameEntry', 'deleteEntry'];
+  const calls = methods.map(name => t.mock.method(files, name, async () => ({})));
+  for (const type of ['fs:list', 'fs:read', 'fs:write', 'fs:mutate']) {
+    first.input({ type, requestId: type, path: '/example', name: 'child', operation: 'create-file',
+      content: 'ignored', expectedVersion: 'a'.repeat(64) });
+  }
+  await new Promise(resolve => setImmediate(resolve));
+  for (const call of calls) assert.equal(call.mock.callCount(), 0);
+  assert.equal(first.messages.length, initialMessages);
+  assert.deepEqual(term.input, []);
+  first.input({ type: 'input', data: 'still connected' });
+  assert.deepEqual(term.input, ['still connected']);
 });

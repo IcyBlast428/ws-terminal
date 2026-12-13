@@ -2,7 +2,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { diffLines } = require('diff');
-const { parseDocument, serializeDocument, matchesWriteResult } = require('../public/assets/workbench-model');
+const { parseDocument, serializeDocument, matchesWriteResult } = require('./build/workbench-model');
 
 test('unmodified editor content round trips byte-for-byte without diffing', () => {
   for (const source of ['', '\uFEFF', '\n', '\r\n', 'x', 'cat\r\ndog\n', '\uFEFF中文\r\n\r\n', 'x\ry\nz\r']) {

@@ -37,7 +37,19 @@ function request(pathname, options = {}, body = '') {
   });
 }
 
-function exerciseTerminal(cookie, options) {
+async function exerciseTerminal(cookie, options) {
+  const file = await requestJson('/api/filesystem/read', cookie, {
+    method: 'POST', body: { path: options.filePath }
+  });
+  if (file.path !== options.filePath || typeof file.content !== 'string' ||
+      (options.expectedContent && !file.content.includes(options.expectedContent))) {
+    throw new Error(`Unexpected HTTP read for ${options.filePath}`);
+  }
+  const directory = await requestJson(`/api/filesystem/list?path=${encodeURIComponent(options.cwd)}`, cookie);
+  if (directory.path !== options.cwd || !Array.isArray(directory.entries)) {
+    throw new Error(`Unexpected HTTP listing for ${options.cwd}`);
+  }
+
   const wsUrl = new URL('/ws/terminal?cols=100&rows=30', baseUrl);
   if (options.startCwd) wsUrl.searchParams.set('cwd', options.startCwd);
   wsUrl.protocol = baseUrl.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -52,11 +64,9 @@ function exerciseTerminal(cookie, options) {
     let output = '';
     let sawExpectedUser = false;
     let sawCwdChange = false;
-    let sawDirectory = false;
-    let sawFile = false;
 
     const finishIfComplete = () => {
-      if (!sawExpectedUser || !sawCwdChange || !sawDirectory || !sawFile || !output.includes(options.marker) || (options.expectedContent && !output.includes(options.expectedContent)) || (options.startCwd && !output.includes(`SMOKE_START=${options.startCwd}`))) {
+      if (!sawExpectedUser || !sawCwdChange || !output.split(/[\r\n]/).includes(options.marker) || (options.expectedContent && !output.includes(options.expectedContent)) || (options.startCwd && !output.includes(`SMOKE_START=${options.startCwd}`))) {
         return;
       }
       clearTimeout(timeout);
@@ -70,7 +80,6 @@ function exerciseTerminal(cookie, options) {
         type: 'input',
         data: `${options.startCwd ? `printf 'SMOKE_START=%s\\n' "$PWD"` : `cd ${options.cwd}`} && printf 'SMOKE_UID=%s\\n' "$(id -u)" && printf '${options.marker}\\n'${options.expectedContent ? ` && cat ${options.filePath}` : ''}\n`
       }));
-      ws.send(JSON.stringify({ type: 'fs:read', requestId: `file-${options.marker}`, path: options.filePath }));
     });
     ws.on('message', (raw) => {
       const message = JSON.parse(raw.toString());
@@ -85,17 +94,6 @@ function exerciseTerminal(cookie, options) {
       }
       if (((message.type === 'cwd' && message.path === options.cwd) || (options.startCwd && message.type === 'ready' && message.cwd === options.cwd)) && !sawCwdChange) {
         sawCwdChange = true;
-        ws.send(JSON.stringify({ type: 'fs:list', requestId: `dir-${options.marker}`, path: options.cwd }));
-        finishIfComplete();
-        return;
-      }
-      if (message.type === 'fs:file' && message.requestId === `file-${options.marker}`) {
-        sawFile = message.path === options.filePath && typeof message.content === 'string' && (!options.expectedContent || message.content.includes(options.expectedContent));
-        finishIfComplete();
-        return;
-      }
-      if (message.type === 'fs:list' && message.requestId === `dir-${options.marker}`) {
-        sawDirectory = message.path === options.cwd && Array.isArray(message.entries);
         finishIfComplete();
       }
     });
@@ -321,9 +319,24 @@ async function main() {
   if (health.statusCode !== 200) {
     throw new Error(`Health check failed with HTTP ${health.statusCode}`);
   }
+  const expectedVersion = require('../package.json').version;
+  const running = JSON.parse(health.body);
+  if (!running.ok || running.version !== expectedVersion) {
+    throw new Error(`Expected ws-terminal ${expectedVersion}, received ${running.version}`);
+  }
   const anonymousPage = await request('/');
   if (anonymousPage.statusCode !== 303 || anonymousPage.headers.location !== '/login') throw new Error('Workbench is not gated by the dedicated login page');
-  for (const asset of ['/login', '/assets/auth.bundle.js', '/assets/previews.bundle.js', '/assets/pdf/pdf.mjs', '/assets/pdf/pdf.worker.mjs']) if ((await request(asset)).statusCode !== 200) throw new Error(`Offline preview asset missing: ${asset}`);
+  const loginPage = await request('/login');
+  if (loginPage.statusCode !== 200 || !loginPage.body.includes('/assets/auth.bundle.js')) {
+    throw new Error('Login page did not reference the offline authentication bundle');
+  }
+  for (const asset of ['/assets/auth.bundle.js', '/assets/app.bundle.js', '/assets/pdf/pdf.mjs', '/assets/pdf/pdf.worker.mjs']) {
+    const response = await request(asset, { method: 'HEAD' });
+    if (response.statusCode !== 200 || !response.headers['content-type']?.includes('javascript') ||
+        !(Number(response.headers['content-length']) > 0)) {
+      throw new Error(`Offline script unavailable: ${asset}`);
+    }
+  }
 
   const unauthorizedDrafts = await request('/api/drafts', { headers: { 'X-Draft-Vault': 'a'.repeat(64) } });
   if (unauthorizedDrafts.statusCode !== 401) throw new Error('Draft API is not protected by authentication');
@@ -344,6 +357,11 @@ async function main() {
   const cookie = String(login.headers['set-cookie']?.[0] || '').split(';')[0];
   if (!cookie) {
     throw new Error('Login did not return a session cookie');
+  }
+
+  const workbench = await request('/', { headers: { Cookie: cookie } });
+  if (workbench.statusCode !== 200 || !workbench.body.includes('/assets/app.bundle.js')) {
+    throw new Error('Workbench did not reference the offline application bundle');
   }
 
   const vault = require('node:crypto').randomBytes(32).toString('hex');

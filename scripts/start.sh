@@ -4,4 +4,5 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-exec node server/src/index.js "$@"
+bash scripts/check-build.sh
+exec node server/build/index.js "$@"

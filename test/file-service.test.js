@@ -5,9 +5,9 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { Readable } = require('node:stream');
-const { FileService } = require('../server/src/file-service');
-const { readTextFile } = require('../server/src/terminal-manager');
-const { physicalPath } = require('../server/src/filesystem-context');
+const { FileService } = require('../server/build/file-service');
+const { readTextFile } = require('../server/build/filesystem');
+const { physicalPath } = require('../server/build/filesystem-context');
 
 async function fixture(run) {
   const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'ws-terminal-service-'));

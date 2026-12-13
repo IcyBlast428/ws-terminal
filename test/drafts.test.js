@@ -4,8 +4,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const { DraftStore } = require('../server/src/draft-store');
-const { errorText, needsPasteApproval, pastePreview } = require('../public/assets/workbench-model');
+const { DraftStore } = require('../server/build/draft-store');
+const { errorText, needsPasteApproval, pastePreview } = require('./build/workbench-model');
 const vault = 'a'.repeat(64);
 
 async function fixture(run) {

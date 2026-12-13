@@ -3,6 +3,8 @@
 WS Terminal is an administrative root terminal, not a sandbox or a multi-tenant hosting service. In host mode, a valid access token grants control of the Linux node, including the ability to read and change the service itself and its credentials.
 
 - Restrict access to trusted administrative networks. Use HTTPS at the reverse proxy and a strong, unique token. Do not expose the service directly to the public Internet.
+- Protect the full release as a unit. Build the TypeScript sources with the lockfile on a trusted machine. Deploy the matching `server/build/`, `public/`, production dependencies and package metadata. Verify the offline package checksum before extraction and keep the runtime configuration separate.
+- The HTTP handlers for `/api/filesystem/*` and `/api/drafts` check the login session and request origin. The terminal WebSocket handles terminal commands only. Review both paths when changing proxy settings.
 - Root service code must not be writable by other local users. The WSL installer, offline archive and image remove group/other write permissions, including when sources came from a Windows-mounted filesystem. Keep environment files at mode 0600 and state directories at 0700.
 - Keep actual environment files, tokens, certificates, backup contents, draft keys and terminal output out of Git, issues, screenshots and public logs. Use the supplied example files only as templates.
 - Authentication exchanges the configured token for an opaque HttpOnly session cookie. Terminal ownership is tied to that login session. Everyone using the shared token still has the same operating-system privileges; this does not identify individual administrators.

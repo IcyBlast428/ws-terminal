@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { createAuth, getClientAddress, tokenMatches } = require('../server/src/auth');
+const { createAuth, getClientAddress, tokenMatches } = require('../server/build/auth');
 
 function requestWithCookie(cookie = '') {
   return { headers: { cookie }, socket: { remoteAddress: '127.0.0.1' } };

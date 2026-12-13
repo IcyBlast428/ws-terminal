@@ -25,6 +25,14 @@ async function main() {
   };
   const closeDialog = () => page.getByRole('button', { name: '关闭窗口', exact: true }).click();
   const editor = () => page.locator('.file-pane.active > .file-editor .cm-content');
+  const replaceText = async text => {
+    // Select through CodeMirror's keymap. Direct contenteditable fills can race its DOM selection sync.
+    await editor().click();
+    await page.keyboard.press('Control+a');
+    await page.keyboard.insertText(text);
+    await page.waitForFunction(expected =>
+      document.querySelector('.file-pane.active > .file-editor').value === expected, text, { timeout: 3000 });
+  };
   const treeItem = target => page.locator('.tree-main').filter({ has: page.locator('.tree-name') }).and(page.locator(`[title="${target}"]`));
   const select = target => page.locator(`.tree-row[data-path="${target}"] .tree-select`);
   const confirmBatch = async label => { await page.getByRole('button', { name: `确认${label}`, exact: true }).click(); await page.locator('.operation-result').first().waitFor(); };
@@ -65,7 +73,7 @@ async function main() {
     assert.equal((await read(`${fixture}/b.txt`)).content, 'bravo\n');
     await navigate(`${fixture}/moved`); await page.getByRole('button', { name: '粘贴到当前目录', exact: true }).click(); await confirmBatch('移动'); await closeDialog();
     assert.equal((await page.locator('.file-pane.active .file-path').textContent()), `${fixture}/moved/b.txt`);
-    await editor().fill('bravo-edited'); await editor().press('Control+s');
+    await replaceText('bravo-edited'); await editor().press('Control+s');
     await page.waitForFunction(() => document.querySelector('.file-pane.active .file-message').textContent === '已保存');
     assert.equal((await read(`${fixture}/moved/b.txt`)).content, 'bravo-edited\n');
     await navigate(fixture); await select(`${fixture}/nested`).check();
@@ -76,7 +84,7 @@ async function main() {
     await page.getByRole('button', { name: '删除所选', exact: true }).click(); await confirmBatch('删除');
     assert.equal(await page.locator('.operation-result.success').count(), 2); await closeDialog();
 
-    await navigate(fixture); await openFile('a.conf'); await editor().fill('saved-as');
+    await navigate(fixture); await openFile('a.conf'); await replaceText('saved-as');
     await editor().press('Control+Shift+s'); await page.getByLabel('新文件的完整路径', { exact: true }).fill(`${fixture}/nested/.hidden`);
     await page.getByRole('button', { name: '确认', exact: true }).click(); await page.waitForFunction(() => document.querySelector('.input-action-form .dialog-error').textContent.length > 0);
     assert.equal((await read(`${fixture}/moved/b.txt`)).content, 'bravo-edited\n');
@@ -84,8 +92,18 @@ async function main() {
     await page.waitForFunction(() => !document.querySelector('#utilityDialog').open);
     assert.equal((await read(`${fixture}/saved.json`)).content, '\uFEFFsaved-as\r\n');
     assert.equal((await read(`${fixture}/a.conf`)).content, '\uFEFFalpha\r\n\r\n');
-    await editor().fill('local-conflict'); await write(`${fixture}/saved.json`, 'external\n');
-    await page.getByRole('tab', { name: 'b.txt', exact: true }).click(); await editor().fill('batch-save');
+    await replaceText('local-conflict'); await write(`${fixture}/saved.json`, 'external\n');
+    const movedTab = page.getByRole('tab', { name: 'b.txt', exact: true });
+    // A later focus change in the same frame must win over a queued tab activation.
+    assert.equal(await movedTab.evaluate(async tab => {
+      tab.click();
+      const path = document.querySelector('#pathInput');
+      path.focus();
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      return document.activeElement === path;
+    }), true, 'activating a file must not steal focus from the path input');
+    await movedTab.click();
+    await replaceText('batch-save');
     await page.keyboard.press('Control+Alt+s'); await page.waitForFunction(() => document.querySelectorAll('.operation-result').length === 2 && ![...document.querySelectorAll('.operation-result')].some(row => row.textContent.includes('保存中')));
     assert.equal(await page.locator('.operation-result.success').count(), 1); assert.equal(await page.locator('.operation-result.error').count(), 1); await closeDialog();
     assert.equal((await read(`${fixture}/moved/b.txt`)).content, 'batch-save\n');

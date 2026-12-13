@@ -2,6 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT_DIR"
 BUILD_INFO="$ROOT_DIR/OFFLINE-BUILD-INFO.txt"
 
 if [[ ! -f "$BUILD_INFO" ]]; then
@@ -13,6 +14,7 @@ read_value() {
   awk -F= -v key="$1" '$1 == key { sub(/^[^=]*=/, ""); print; exit }' "$BUILD_INFO"
 }
 
+bash scripts/check-build.sh --tests
 EXPECTED_ARCH="$(read_value architecture)"
 EXPECTED_LIBC="$(read_value libc)"
 EXPECTED_LIBC_VERSION="$(read_value libc_version)"
@@ -50,7 +52,7 @@ if [[ "$CURRENT_LIBC" == "glibc" ]]; then
   fi
 fi
 
-node -e "require('node-pty')"
+node -e "require('node-pty'); require('ws')"
 if [[ ! -x /usr/bin/mv ]] || ! /usr/bin/mv --version | head -n 1 | grep -q 'GNU coreutils'; then
   echo 'GNU /usr/bin/mv is required for exclusive copy and move operations.' >&2
   exit 1

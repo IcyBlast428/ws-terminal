@@ -1,0 +1,44 @@
+export function byId<T extends HTMLElement = HTMLElement>(id: string): T {
+  const element = document.getElementById(id);
+  if (!element) throw new Error('Missing workbench element #' + id);
+  return element as T;
+}
+
+export const statusDot = byId('statusDot');
+export const titleEl = byId('title');
+export const metaEl = byId('meta');
+export const connectButton = byId<HTMLButtonElement>('connectButton');
+export const disconnectButton = byId<HTMLButtonElement>('disconnectButton');
+export const logoutButton = byId<HTMLButtonElement>('logoutButton');
+export const cwdPathEl = byId('cwdPath');
+export const directoryTreeEl = byId('directoryTree');
+export const refreshTreeButton = byId<HTMLButtonElement>('refreshTreeButton');
+export const createFileButton = byId<HTMLButtonElement>('createFileButton');
+export const createDirectoryButton = byId<HTMLButtonElement>('createDirectoryButton');
+export const workspaceEl = byId('workspace');
+export const fileExplorerEl = byId('fileExplorer');
+export const explorerResizer = byId('explorerResizer');
+export const sidebarToggleButton = byId<HTMLButtonElement>('sidebarToggleButton');
+export const layoutRoot = byId('layoutRoot');
+export const treeContextMenu = byId('treeContextMenu');
+export const decreaseFontButton = byId<HTMLButtonElement>('decreaseFontButton');
+export const increaseFontButton = byId<HTMLButtonElement>('increaseFontButton');
+export const fontSizeValue = byId('fontSizeValue');
+export const entryDialog = byId<HTMLDialogElement>('entryDialog');
+export const entryForm = byId<HTMLFormElement>('entryForm');
+export const entryDialogTitle = byId('entryDialogTitle');
+export const entryNameInput = byId<HTMLInputElement>('entryNameInput');
+export const entryDialogError = byId('entryDialogError');
+export const entryCancelButton = byId<HTMLButtonElement>('entryCancelButton');
+export const deleteDialog = byId<HTMLDialogElement>('deleteDialog');
+export const deleteForm = byId<HTMLFormElement>('deleteForm');
+export const deleteMessage = byId('deleteMessage');
+export const deleteDialogError = byId('deleteDialogError');
+export const deleteCancelButton = byId<HTMLButtonElement>('deleteCancelButton');
+export const pathInput = byId<HTMLInputElement>('pathInput');
+export const treeFilter = byId<HTMLInputElement>('treeFilter');
+export const utilityDialog = byId<HTMLDialogElement>('utilityDialog');
+export const utilityBody = byId('utilityBody');
+export const utilityActions = byId('utilityActions');
+export const transferStatus = byId('transferStatus');
+export const uploadInput = byId<HTMLInputElement>('uploadInput');

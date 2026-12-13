@@ -9,13 +9,15 @@ if [[ "$(uname -s)" != "Linux" ]]; then
   exit 1
 fi
 
+bash scripts/check-build.sh --tests
+
 if [[ ! -d node_modules ]]; then
-  echo "node_modules not found. Run npm install --omit=dev on a matching Linux machine first." >&2
+  echo "node_modules not found. Run npm ci and npm run build on a matching Linux machine first." >&2
   exit 1
 fi
 
 node -e "require('node-pty')" || {
-  echo "node-pty native module is not usable. Run npm ci --omit=dev on this Linux machine." >&2
+  echo "node-pty native module is not usable. Run npm ci and npm run build on this Linux machine." >&2
   exit 1
 }
 
@@ -47,10 +49,13 @@ tar \
   --mode='go-w' \
   --exclude='.git' \
   --exclude='*.log' \
-  --exclude='dist' \
   -czf "$OUT" \
   package.json \
   package-lock.json \
+  tsconfig.server.json \
+  tsconfig.frontend.json \
+  shared \
+  frontend \
   server \
   public \
   scripts \

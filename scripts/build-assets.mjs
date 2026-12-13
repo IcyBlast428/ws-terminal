@@ -7,7 +7,11 @@ for (const name of ['editor', 'auth', 'previews']) {
 }
 const pdf = 'node_modules/pdfjs-dist';
 await mkdir('public/assets/pdf', { recursive: true });
-for (const file of ['pdf.mjs', 'pdf.worker.mjs']) await cp(`${pdf}/build/${file}`, `public/assets/pdf/${file}`);
+// Ship PDF.js's matching compatibility builds for offline browsers without Map.getOrInsertComputed.
+for (const file of ['pdf.mjs', 'pdf.worker.mjs']) {
+  const source = await readFile(`${pdf}/legacy/build/${file}`, 'utf8');
+  await writeFile(`public/assets/pdf/${file}`, source.replaceAll('/******/ \n', '/******/\n'));
+}
 for (const directory of ['cmaps', 'standard_fonts', 'wasm', 'iccs']) await cp(`${pdf}/${directory}`, `public/assets/pdf/${directory}`, { recursive: true });
 await cp(`${pdf}/LICENSE`, 'public/assets/pdf/LICENSE');
 const packages = new Set(inputs.filter(input => input.startsWith('node_modules/')).map(input => {
@@ -23,4 +27,7 @@ for (const name of [...packages].sort()) {
   if (!license) throw new Error(`License file missing for bundled package ${name}`);
   notices.push(`${name} ${metadata.version}\n${'-'.repeat(60)}\n${await readFile(`${root}/${license}`, 'utf8')}`);
 }
+// The PDF.js legacy build embeds core-js, which is not in esbuild's input graph.
+const coreLicense = await readFile('scripts/licenses/core-js-3.50.0.txt', 'utf8');
+notices.push(`core-js 3.50.0 (bundled with PDF.js)\n${'-'.repeat(60)}\n${coreLicense}`);
 await writeFile('public/assets/THIRD-PARTY-NOTICES.txt', notices.join('\n\n'));

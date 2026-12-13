@@ -7,9 +7,10 @@ import { pipeline } from 'node:stream/promises';
 import { Readable, Transform } from 'node:stream';
 
 import type { Config } from './config';
+import { BackupStore } from './backup-store';
 import { FileOperations } from './file-operations';
 import { fingerprint, verifyTarget, verifyContents } from './file-integrity';
-import { errorCode, physicalPath } from './filesystem-context';
+import { physicalPath } from './filesystem-context';
 import { normalizeDirectoryPath, readTextFile, writeTextFile } from './filesystem';
 
 export { fingerprint };
@@ -46,10 +47,11 @@ export function previewType(buffer: Buffer): string | null {
 export class FileService {
   readonly operations: FileOperations;
   private readonly locks = new Map<string, Promise<unknown>>();
-  private backupQueue = Promise.resolve();
+  private readonly history: BackupStore;
 
   constructor(private readonly config: FileConfig) {
     this.operations = new FileOperations(config);
+    this.history = new BackupStore(config);
   }
 
   async saveAs(value: unknown, content: unknown): Promise<TextFile> {
@@ -76,98 +78,24 @@ export class FileService {
     }
   }
 
-  private backupPath(value: unknown): string {
-    return path.join(this.config.backupDir, crypto.createHash('sha256').update(validPath(value)).digest('hex'));
+  reconcileBackups(): Promise<void> {
+    return this.history.reconcile();
   }
 
   async backups(value: unknown): Promise<Backup[]> {
-    const directory = this.backupPath(value);
-    let names;
-    try {
-      names = await fs.promises.readdir(directory);
-    } catch (error) {
-      if (errorCode(error) === 'ENOENT') return [];
-      throw error;
-    }
-    const items: Backup[] = [];
-    for (const name of names.filter((name) => name.endsWith('.json'))) {
-      try {
-        items.push(JSON.parse(await fs.promises.readFile(path.join(directory, name), 'utf8')));
-      } catch {}
-    }
-    return items.sort((a, b) => b.id.localeCompare(a.id));
+    return this.history.list(validPath(value));
   }
 
-  backup(value: string, buffer?: Buffer): Promise<void> {
-    const pending = this.backupQueue.catch(() => {}).then(() => this.createBackup(value, buffer));
-    this.backupQueue = pending;
-    return pending;
-  }
-
-  private async createBackup(value: string, buffer?: Buffer): Promise<void> {
-    if (!this.config.backupCount) return;
-    const directory = this.backupPath(value);
-    await fs.promises.mkdir(directory, { recursive: true, mode: 0o700 });
-    const id = `${Date.now()}-${crypto.randomUUID()}`;
-    const dataPath = path.join(directory, `${id}.data`);
-    try {
-      if (buffer) await fs.promises.writeFile(dataPath, buffer, { flag: 'wx', mode: 0o600 });
-      else {
-        await fs.promises.copyFile(await physicalPath(value), dataPath, fs.constants.COPYFILE_EXCL);
-        await fs.promises.chmod(dataPath, 0o600);
-      }
-      const stat = await fs.promises.stat(dataPath);
-      await fs.promises.writeFile(
-        path.join(directory, `${id}.json`),
-        JSON.stringify({ id, path: value, size: stat.size, createdAt: new Date().toISOString() }),
-        { flag: 'wx', mode: 0o600 }
-      );
-      const items = await this.backups(value);
-      for (const item of items.slice(this.config.backupCount)) await this.removeBackup(directory, item.id);
-      await this.pruneTotal();
-    } catch (error) {
-      await fs.promises.unlink(dataPath).catch(() => {});
-      throw error;
-    }
-  }
-
-  private async removeBackup(directory: string, id: string): Promise<void> {
-    await fs.promises.unlink(path.join(directory, `${id}.data`)).catch(() => {});
-    await fs.promises.unlink(path.join(directory, `${id}.json`)).catch(() => {});
-  }
-
-  private async pruneTotal(): Promise<void> {
-    const files = [];
-    for (const folder of await fs.promises.readdir(this.config.backupDir)) {
-      if (!/^[a-f0-9]{64}$/.test(folder)) continue;
-      const directory = path.join(this.config.backupDir, folder);
-      for (const name of await fs.promises.readdir(directory)) {
-        if (!name.endsWith('.data')) continue;
-        const stat = await fs.promises.stat(path.join(directory, name)).catch(() => null);
-        if (stat) files.push({ directory, id: name.slice(0, -5), size: stat.size, time: stat.mtimeMs });
-      }
-    }
-    let total = files.reduce((sum, item) => sum + item.size, 0);
-    for (const item of files.sort((a, b) => a.time - b.time)) {
-      if (total <= this.config.backupMaxBytes) break;
-      await this.removeBackup(item.directory, item.id);
-      total -= item.size;
-    }
+  async backup(value: string, buffer?: Buffer): Promise<void> {
+    return this.history.create(validPath(value), buffer);
   }
 
   async backupContent(value: unknown, id: unknown) {
-    const filePath = validPath(value);
-    if (typeof id !== 'string' || !/^\d+-[a-f0-9-]{36}$/.test(id))
-      throw Object.assign(new Error('Invalid backup'), { code: 'EINVAL' });
-    const dataPath = path.join(this.backupPath(filePath), `${id}.data`);
-    const stat = await fs.promises.stat(dataPath);
-    if (stat.size > this.config.maxFileBytes)
-      throw Object.assign(new Error('Backup is too large for the editor'), { code: 'EFBIG' });
-    const buffer = await fs.promises.readFile(dataPath);
-    const content = buffer.toString('utf8');
-    if (buffer.includes(0) || !Buffer.from(content).equals(buffer))
-      throw Object.assign(new Error('Backup is not UTF-8 text'), { code: 'EILSEQ' });
-    return { path: filePath, id, content, size: buffer.length };
+    return this.history.content(validPath(value), id);
+  }
+
+  async downloadBackup(value: unknown, id: unknown, res: ServerResponse) {
+    return this.history.download(validPath(value), id, res);
   }
 
   write(value: unknown, content: unknown, expectedVersion: unknown): Promise<TextFile> {

@@ -88,7 +88,13 @@ function safeJoin(root: string, requestPath: string) {
   return absolutePath;
 }
 
-function streamFile(req: IncomingMessage, res: ServerResponse, filePath: string, cacheSeconds = 0) {
+function streamFile(
+  req: IncomingMessage,
+  res: ServerResponse,
+  filePath: string,
+  cacheSeconds = 0,
+  immutable = false
+) {
   fs.stat(filePath, (statErr, stat) => {
     if (statErr || !stat.isFile()) {
       sendStatus(res, 404, 'Not found');
@@ -99,7 +105,8 @@ function streamFile(req: IncomingMessage, res: ServerResponse, filePath: string,
     res.writeHead(200, {
       'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
       'Content-Length': stat.size,
-      'Cache-Control': cacheSeconds > 0 ? `public, max-age=${cacheSeconds}` : 'no-store'
+      'Cache-Control':
+        cacheSeconds > 0 ? `public, max-age=${cacheSeconds}${immutable ? ', immutable' : ''}` : 'no-store'
     });
     if (req.method === 'HEAD') {
       res.end();
@@ -171,6 +178,7 @@ export function createStaticHandler(config: Config, terminalManager: TerminalMan
           mode: config.hostMode ? 'host' : process.env.WS_TERMINAL_CONTAINER === '1' ? 'container' : 'host'
         },
         maxTransferBytes: config.maxTransferBytes,
+        maxFilesystemRequests: Math.max(2, config.maxDirectoryRequests + config.maxFileRequests),
         maxInputBytes: config.maxInputBytes,
         draftTtlSeconds: config.draftTtlMs / 1000,
         reconnectGraceSeconds: config.reconnectGraceMs / 1000,
@@ -191,7 +199,8 @@ export function createStaticHandler(config: Config, terminalManager: TerminalMan
         sendStatus(res, 403, 'Forbidden');
         return;
       }
-      streamFile(req, res, filePath);
+      const hashed = /^\/assets\/chunks\/[a-zA-Z0-9_.-]+-[A-Z0-9]{8}\.js$/.test(url.pathname);
+      streamFile(req, res, filePath, hashed ? 31536000 : 0, hashed);
       return;
     }
 

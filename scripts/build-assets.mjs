@@ -1,19 +1,45 @@
 import { build } from 'esbuild';
 import { readFile, readdir, writeFile, cp, mkdir } from 'node:fs/promises';
-const inputs = [];
-for (const name of ['app', 'auth']) {
-  const result = await build({
-    entryPoints: [`frontend/${name}.ts`],
-    bundle: true,
-    minify: true,
-    format: 'iife',
-    target: ['es2022'],
-    outfile: `public/assets/${name}.bundle.js`,
-    metafile: true,
-    external: ['/assets/*']
-  });
-  inputs.push(...Object.keys(result.metafile.inputs));
+const { metafile } = await build({
+  entryPoints: ['frontend/app.ts', 'frontend/auth.ts'],
+  bundle: true,
+  minify: true,
+  format: 'esm',
+  splitting: true,
+  target: ['es2022'],
+  outdir: 'public/assets',
+  entryNames: '[name].bundle',
+  chunkNames: 'chunks/[name]-[hash]',
+  metafile: true,
+  external: ['/assets/*']
+});
+const inputs = Object.keys(metafile.inputs);
+const files = Object.keys(metafile.outputs);
+await writeFile('server/build/assets.json', JSON.stringify(files, null, 2) + '\n');
+
+// A static import from a toolbar or a shared helper can silently undo lazy loading.
+const initial = new Set();
+function collect(path) {
+  if (initial.has(path)) return;
+  initial.add(path);
+  for (const entry of metafile.outputs[path].imports) {
+    if (!entry.external && entry.kind !== 'dynamic-import') collect(entry.path);
+  }
 }
+collect('public/assets/app.bundle.js');
+let bytes = 0;
+for (const path of initial) {
+  const output = metafile.outputs[path];
+  bytes += output.bytes;
+  for (const input of Object.keys(output.inputs)) {
+    if (
+      /^node_modules\/(@codemirror|codemirror|@lezer|diff|papaparse|marked|dompurify|pdfjs-dist)\//.test(input)
+    ) {
+      throw new Error('Unexpected eager dependency ' + input);
+    }
+  }
+}
+console.log(`Workbench initial JS: ${bytes} bytes in ${initial.size} modules`);
 // Exercise the same pure frontend modules with Node's built-in test runner.
 await build({
   entryPoints: [
@@ -21,7 +47,9 @@ await build({
     'frontend/workbench-model.ts',
     'frontend/filesystem-api.ts',
     'frontend/http.ts',
-    'frontend/paths.ts'
+    'frontend/paths.ts',
+    'frontend/restore-queue.ts',
+    'frontend/editor.ts'
   ],
   outdir: 'test/build',
   platform: 'node',

@@ -213,7 +213,9 @@ export function activateTab(tabId: string) {
   }
   group.placeholder.hidden = true;
   focusGroup(group);
+  if (tab.type === 'file') tab.deferred?.reveal();
   focusTabAfterLayout(tab);
+  scheduleWorkspaceSave();
 }
 
 export function focusTabAfterLayout(tab: Tab) {
@@ -243,6 +245,7 @@ function refreshGroup(group: Group) {
     candidate.tabEl.classList.toggle('active', active);
     candidate.selectEl.setAttribute('aria-selected', String(active));
     candidate.pane.classList.toggle('active', active);
+    if (active && candidate.type === 'file') candidate.deferred?.reveal();
   }
   group.placeholder.hidden = true;
 }
@@ -383,6 +386,8 @@ export function closeTab(tabId: string, force = false, { endTerminal = true } = 
     }
     tab.term.dispose();
   } else {
+    tab.deferred?.cancel?.();
+    tab.deferred = undefined;
     clearTimeout(tab.draftTimer);
     clearTimeout(tab.previewTimer);
     tab.previewController?.abort();
@@ -390,6 +395,7 @@ export function closeTab(tabId: string, force = false, { endTerminal = true } = 
     tab.editor.destroy?.();
     for (const [requestId, request] of pendingFsRequests) {
       if (request.kind !== 'mutation' && request.tabId === tab.id) {
+        if (request.kind === 'read') request.controller.abort();
         clearTimeout(request.timeout);
         pendingFsRequests.delete(requestId);
       }

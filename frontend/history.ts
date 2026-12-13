@@ -6,8 +6,8 @@ import { utilityActions, utilityBody, utilityDialog } from './dom.js';
 import { removeDraft, scheduleDraft } from './drafts.js';
 import { WorkbenchEditor, type EditorHost } from './editor.js';
 import { refreshPreview } from './viewer.js';
-import { postFile, queryFile } from './filesystem-api.js';
-import { dirname } from './paths.js';
+import { backupDownloadUrl, postFile, queryFile } from './filesystem-api.js';
+import { basename, dirname } from './paths.js';
 import { authState, desktop, documentsState, tabs } from './state.js';
 import { type FileTab } from './types.js';
 import { actionButton, formatBytes, notifyError, openUtility } from './ui.js';
@@ -47,6 +47,13 @@ export async function showMerge(tab: FileTab) {
   }
   utilityBody.append(grid);
   desktop.utilityCleanup = () => views.forEach((view) => view.destroy());
+  try {
+    await Promise.all(views.map((view) => view.ensureReady()));
+  } catch (error) {
+    if (utilityBody.contains(grid)) utilityDialog.close();
+    throw error;
+  }
+  if (!utilityDialog.open || !utilityBody.contains(grid)) return;
   utilityActions.append(
     actionButton('取消', () => utilityDialog.close()),
     actionButton(
@@ -128,10 +135,13 @@ export function showFileDiff(fileTab: FileTab) {
   if (fileTab.externalContent) utilityActions.append(actionButton('比较并合并', () => showMerge(fileTab)));
 }
 
-export async function showHistory(fileTab: FileTab) {
-  if (fileTab.loading || fileTab.saving || fileTab.pathChanging || !fileTab.version) return;
-  const result = await queryFile('history', { path: fileTab.path });
-  openUtility(`${fileTab.path} · 历史版本`);
+export async function showHistory(target: FileTab | string) {
+  const path = typeof target === 'string' ? target : target.path;
+  const fileTab = typeof target === 'string' ? undefined : target;
+  if (fileTab && (fileTab.loading || fileTab.saving || fileTab.pathChanging || !fileTab.version)) return;
+  const result = await queryFile('history', { path });
+  if (fileTab && (!tabs.has(fileTab.id) || fileTab.path !== path)) return;
+  openUtility(`${path} · 历史版本`);
   if (!result.items.length) {
     const empty = document.createElement('p');
     empty.textContent = '暂无历史版本';
@@ -142,10 +152,23 @@ export async function showHistory(fileTab: FileTab) {
     row.className = 'utility-row';
     const label = document.createElement('span');
     label.textContent = `${new Date(item.createdAt).toLocaleString()} · ${formatBytes(item.size)}`;
+    if (item.text === false) label.textContent += ' · 仅可下载';
+    const download = actionButton('下载备份', () => {
+      const link = document.createElement('a');
+      link.href = backupDownloadUrl(path, item.id);
+      link.download = basename(path);
+      document.body.append(link);
+      link.click();
+      link.remove();
+    });
+    row.append(label, download);
+    utilityBody.append(row);
+    if (!fileTab || item.text === false) continue;
     row.append(
-      label,
       actionButton('对比', async () => {
-        const snapshot = await queryFile('backup', { path: fileTab.path, id: item.id });
+        const snapshot = await queryFile('backup', { path, id: item.id });
+        if (!tabs.has(fileTab.id) || fileTab.path !== path)
+          throw new Error('文件路径已变化，请重新打开历史版本');
         openUtility(`${fileTab.path} · 历史与当前内容`);
         drawDiff(snapshot.content, serializedContent(fileTab));
         utilityActions.append(actionButton('历史列表', () => showHistory(fileTab)));
@@ -198,7 +221,6 @@ export async function showHistory(fileTab: FileTab) {
         }
       })
     );
-    utilityBody.append(row);
   }
 }
 

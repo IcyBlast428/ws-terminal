@@ -2,7 +2,8 @@ import type { DirectoryEntry } from '../shared/filesystem.js';
 import { renderFile } from './document-content.js';
 import { requestFile, saveFile, saveFileAs } from './documents.js';
 import { scheduleDraft } from './drafts.js';
-import { WorkbenchEditor, WorkbenchIcons } from './editor.js';
+import { WorkbenchEditor } from './editor.js';
+import { WorkbenchIcons } from './icons.js';
 import { updateEditorStatus } from './editor-status.js';
 import { showFileDiff, showHistory, showMerge } from './history.js';
 import { activateTab, closeTab, makeTabChrome } from './layout.js';
@@ -29,6 +30,7 @@ export function openFile(value: string, viewer = 'auto') {
     (tab): tab is FileTab => tab.type === 'file' && tab.path === filePath
   );
   if (existing) {
+    if (desktop.restoringLayout) return;
     activateTab(existing.id);
     if (viewer !== 'auto') setFileViewer(existing, viewer);
     return existing;
@@ -219,8 +221,10 @@ export function openFile(value: string, viewer = 'auto') {
   } else {
     editor.configure(appearance.preferences);
   }
-  activateTab(id);
-  requestFile(fileTab, true);
+  if (!desktop.restoringLayout) {
+    activateTab(id);
+    void requestFile(fileTab, true);
+  }
   renderFile(fileTab);
   scheduleWorkspaceSave();
   return fileTab;

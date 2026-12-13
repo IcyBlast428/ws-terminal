@@ -20,3 +20,4 @@ OFFLINE-BUILD-INFO.txt
 server/build/
 test/build/
 public/assets/*.bundle.js
+public/assets/chunks/

@@ -45,9 +45,9 @@ import {
 } from './dom.js';
 import { flushDraft, showDrafts } from './drafts.js';
 import { beginTabDrag, cancelTabDrag } from './drag.js';
-import { WorkbenchIcons } from './editor.js';
+import { WorkbenchIcons } from './icons.js';
 import { openFile, showOpenAs } from './file-view.js';
-import { checkExternalFiles } from './history.js';
+import { checkExternalFiles, showHistory } from './history.js';
 import {
   closeTab,
   configureLayout,
@@ -205,6 +205,9 @@ treeContextMenu.addEventListener('click', (event) => {
   } else if (action === 'download') {
     hideTreeContextMenu();
     downloadFile(entry.path);
+  } else if (action === 'history') {
+    hideTreeContextMenu();
+    showHistory(entry.path).catch(notifyError);
   } else if (action === 'bookmark') {
     hideTreeContextMenu();
     toggleBookmark(entry.path);

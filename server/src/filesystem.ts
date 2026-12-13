@@ -1,18 +1,15 @@
-import type { DirectoryEntry, DirectoryPage, TextFile, FileMutation } from '../../shared/filesystem';
+import type { DirectoryPage, TextFile, FileMutation } from '../../shared/filesystem';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { physicalPath } from './filesystem-context';
 import { moveExclusive, verifyContents } from './file-integrity';
+import type { DirectoryOptions } from './directory-cache';
+import { invalidateDirectoryEntries, readDirectoryPage } from './directory-reader';
 
-export interface DirectoryOptions {
-  offset?: number | string;
-  query?: string;
-  revision?: string;
-}
+export { formatDirectoryEntries, type DirectoryOptions } from './directory-cache';
 
 type BeforeWrite = (path: string, content: Buffer) => Promise<void>;
-type ListingEntry = Pick<fs.Dirent, 'name' | 'isFile' | 'isDirectory' | 'isSymbolicLink'>;
 
 export function normalizeDirectoryPath(value: unknown): string | null {
   if (typeof value !== 'string' || value.length === 0 || value.length > 4096 || value.includes('\0')) {
@@ -22,65 +19,6 @@ export function normalizeDirectoryPath(value: unknown): string | null {
     return null;
   }
   return path.posix.normalize(value);
-}
-
-export function formatDirectoryEntries(
-  directoryPath: string,
-  dirents: ListingEntry[],
-  limit: number,
-  showHidden = false,
-  options: DirectoryOptions = {}
-): DirectoryPage {
-  const query = typeof options.query === 'string' ? options.query.trim().toLowerCase() : '';
-  const offset = Number(options.offset || 0);
-  if (!Number.isSafeInteger(offset) || offset < 0 || query.length > 255)
-    throw Object.assign(new Error('Invalid directory page'), { code: 'EINVAL' });
-  const entries = dirents
-    .filter(
-      (entry) =>
-        (showHidden || !entry.name.startsWith('.')) && (!query || entry.name.toLowerCase().includes(query))
-    )
-    .map(
-      (entry): DirectoryEntry => ({
-        name: entry.name,
-        path: path.posix.join(directoryPath, entry.name),
-        type: entry.isDirectory()
-          ? 'directory'
-          : entry.isFile()
-            ? 'file'
-            : entry.isSymbolicLink()
-              ? 'symlink'
-              : 'other'
-      })
-    );
-  entries.sort((left, right) => {
-    if (left.type === 'directory' && right.type !== 'directory') {
-      return -1;
-    }
-    if (left.type !== 'directory' && right.type === 'directory') {
-      return 1;
-    }
-    return (
-      left.name.localeCompare(right.name) || (left.name < right.name ? -1 : left.name > right.name ? 1 : 0)
-    );
-  });
-  const revision = crypto
-    .createHash('sha256')
-    .update(
-      JSON.stringify([directoryPath, showHidden, query, entries.map((entry) => [entry.name, entry.type])])
-    )
-    .digest('hex');
-  if (options.revision && options.revision !== revision)
-    throw Object.assign(new Error('Directory changed; refresh before loading more'), { code: 'ESTALE' });
-  return {
-    entries: entries.slice(offset, offset + limit),
-    truncated: entries.length > offset + limit,
-    nextOffset: offset + limit < entries.length ? offset + limit : null,
-    total: entries.length,
-    offset,
-    query,
-    revision
-  };
 }
 
 export async function listDirectory(
@@ -93,22 +31,13 @@ export async function listDirectory(
   if (!directoryPath) {
     throw Object.assign(new Error('Invalid directory path'), { code: 'EINVAL' });
   }
-  const dirents = await fs.promises.readdir(await physicalPath(directoryPath), { withFileTypes: true });
-  const formatted = formatDirectoryEntries(directoryPath, dirents, limit, showHidden, options);
-  const files = formatted.entries.filter((entry) => entry.type === 'file');
-  for (let index = 0; index < files.length; index += 16) {
-    const batch = files.slice(index, index + 16);
-    await Promise.all(
-      batch.map(async (entry) => {
-        try {
-          const stat = await fs.promises.stat(await physicalPath(entry.path));
-          entry.size = stat.size;
-        } catch {
-          entry.size = null;
-        }
-      })
-    );
-  }
+  const formatted = await readDirectoryPage({
+    directoryPath,
+    diskPath: await physicalPath(directoryPath),
+    limit,
+    showHidden,
+    options
+  });
   return {
     path: directoryPath,
     ...formatted
@@ -262,6 +191,7 @@ export async function createEntry(
   } else {
     throw Object.assign(new Error('Invalid entry type'), { code: 'EINVAL' });
   }
+  invalidateDirectoryEntries(entryPath);
   return { operation: 'create', path: entryPath, entryType };
 }
 
@@ -275,6 +205,7 @@ export async function renameEntry(value: unknown, nameValue: unknown): Promise<F
     return { operation: 'rename', path: sourcePath, newPath: destinationPath };
   }
   await moveExclusive(await physicalPath(sourcePath, false), await physicalPath(destinationPath, false));
+  invalidateDirectoryEntries(sourcePath, destinationPath);
   return { operation: 'rename', path: sourcePath, newPath: destinationPath };
 }
 
@@ -285,12 +216,11 @@ export async function deleteEntry(value: unknown): Promise<FileMutation> {
   }
   const diskPath = await physicalPath(entryPath, false);
   const stat = await fs.promises.lstat(diskPath);
-  if (stat.isDirectory()) {
-    await fs.promises.rmdir(diskPath);
-    return { operation: 'delete', path: entryPath, entryType: 'directory' };
-  }
-  await fs.promises.unlink(diskPath);
-  return { operation: 'delete', path: entryPath, entryType: 'file' };
+  const entryType = stat.isDirectory() ? 'directory' : 'file';
+  if (entryType === 'directory') await fs.promises.rmdir(diskPath);
+  else await fs.promises.unlink(diskPath);
+  invalidateDirectoryEntries(entryPath);
+  return { operation: 'delete', path: entryPath, entryType };
 }
 
 export async function readProcessCwd(pid: number, fallback: string): Promise<string> {

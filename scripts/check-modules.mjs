@@ -30,4 +30,4 @@ async function checkModules(entryPoints, platform) {
 }
 
 await checkModules(['frontend/app.ts', 'frontend/auth.ts'], 'browser');
-await checkModules(['server/src/index.ts'], 'node');
+await checkModules(['server/src/index.ts', 'server/src/directory-worker.ts'], 'node');

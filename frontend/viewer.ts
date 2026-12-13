@@ -24,7 +24,7 @@ export function viewerOptions(kind: ReturnType<typeof WorkbenchPreview.kind>): F
 }
 
 export async function refreshPreview(tab: FileTab) {
-  if (!tabs.has(tab.id) || tab.viewer === 'text') return;
+  if (!tabs.has(tab.id) || tab.deferred || tab.viewer === 'text') return;
   tab.previewController?.abort();
   tab.previewCleanup?.();
   const controller = new AbortController();

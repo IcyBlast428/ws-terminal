@@ -8,8 +8,8 @@ import { statusOf } from './http.js';
 import { closeTab } from './layout.js';
 import { beginPathChange, updateOpenPaths } from './open-paths.js';
 import { dirname, normalizePath } from './paths.js';
-import { authState, documentsState, pendingFsRequests, tabs } from './state.js';
-import { focusedTab } from './tabs.js';
+import { authState, groups, documentsState, pendingFsRequests, tabs } from './state.js';
+import { activeTabInGroup, focusedTab } from './tabs.js';
 import { type FileResponse, type FileTab, type RequestError } from './types.js';
 import { choose, formatBytes, inputAction, notifyError, openUtility } from './ui.js';
 import { WorkbenchModel } from './workbench-model.js';
@@ -17,6 +17,7 @@ import { scheduleWorkspaceSave } from './workspace.js';
 
 export function clearPendingFsRequests() {
   for (const [requestId, request] of pendingFsRequests) {
+    if (request.kind === 'read') request.controller.abort();
     clearTimeout(request.timeout);
     pendingFsRequests.delete(requestId);
     if (request.kind === 'mutation') continue;
@@ -57,12 +58,11 @@ export async function confirmFileClose(tab: FileTab) {
   }
 }
 
-export function requestFile(fileTab: FileTab, discardDirty = false) {
+export async function requestFile(fileTab: FileTab, discardDirty = false, restoring = false) {
   if (fileTab.saving || fileTab.pathChanging) return;
-  if (fileTab.previewOnly) {
-    refreshPreview(fileTab);
-    return;
-  }
+  fileTab.deferred?.cancel?.();
+  fileTab.deferred = undefined;
+  if (fileTab.previewOnly) return refreshPreview(fileTab);
   if (!authState.authenticated) {
     fileTab.loading = false;
     fileTab.error = '需要先登录才能读取文件';
@@ -74,6 +74,7 @@ export function requestFile(fileTab: FileTab, discardDirty = false) {
   }
   for (const [requestId, request] of pendingFsRequests) {
     if (request.kind === 'read' && request.tabId === fileTab.id) {
+      request.controller.abort();
       clearTimeout(request.timeout);
       pendingFsRequests.delete(requestId);
     }
@@ -83,7 +84,9 @@ export function requestFile(fileTab: FileTab, discardDirty = false) {
   fileTab.message = '';
   renderFile(fileTab);
   const requestId = `fs-${++documentsState.fsRequestCounter}`;
+  const controller = new AbortController();
   const timeout = window.setTimeout(() => {
+    controller.abort();
     pendingFsRequests.delete(requestId);
     if (tabs.has(fileTab.id)) {
       fileTab.loading = false;
@@ -91,12 +94,32 @@ export function requestFile(fileTab: FileTab, discardDirty = false) {
       renderFile(fileTab);
     }
   }, 10000);
-  pendingFsRequests.set(requestId, { kind: 'read', tabId: fileTab.id, path: fileTab.path, timeout });
-  postFile('read', { path: fileTab.path }, AbortSignal.timeout(10000))
-    .then((payload) => {
-      receiveFile({ ...payload, requestId });
-    })
-    .catch((error) => receiveFsError({ requestId, error: WorkbenchModel.errorText(error) }));
+  const path = fileTab.path;
+  pendingFsRequests.set(requestId, { kind: 'read', tabId: fileTab.id, path, timeout, controller });
+  const visible = () => activeTabInGroup(groups.get(fileTab.groupId)) === fileTab;
+  try {
+    const ready = !restoring || visible() ? fileTab.editor.ensureReady() : undefined;
+    const [payload] = await Promise.all([readText(path, controller.signal, restoring), ready]);
+    if (!pendingFsRequests.has(requestId)) return;
+    if (!ready && visible()) await fileTab.editor.ensureReady();
+    receiveFile({ ...payload, requestId }, !ready && !visible());
+  } catch (error) {
+    controller.abort();
+    receiveFsError({ requestId, error: WorkbenchModel.errorText(error) });
+  }
+}
+
+// Only idempotent restoration reads retry a busy server. Writes are never replayed.
+async function readText(path: string, signal: AbortSignal, restoring: boolean) {
+  for (let attempt = 0; ; attempt++) {
+    signal.throwIfAborted();
+    try {
+      return await postFile('read', { path }, signal);
+    } catch (error) {
+      if (!restoring || statusOf(error) !== 429 || attempt >= 3) throw error;
+      await new Promise((resolve) => window.setTimeout(resolve, 150 * 2 ** attempt));
+    }
+  }
 }
 
 export async function saveFile(fileTab: FileTab): Promise<boolean> {
@@ -178,7 +201,7 @@ export async function saveFile(fileTab: FileTab): Promise<boolean> {
     });
 }
 
-function receiveFile(message: FileResponse) {
+function receiveFile(message: FileResponse, deferred: boolean) {
   const pending = pendingFsRequests.get(message.requestId);
   if (!pending || pending.kind !== 'read') {
     return;
@@ -205,10 +228,38 @@ function receiveFile(message: FileResponse) {
   fileTab.modifiedAt = typeof message.modifiedAt === 'string' ? message.modifiedAt : '';
   fileTab.version = typeof message.version === 'string' ? message.version : '';
   fileTab.externalContent = null;
-  scheduleWorkspaceSave();
+  if (deferred) {
+    fileTab.deferred = {
+      reveal: () => {
+        fileTab.deferred = undefined;
+        fileTab.loading = true;
+        renderFile(fileTab);
+        fileTab.editor
+          .ensureReady()
+          .then(() => {
+            if (!tabs.has(fileTab.id)) return;
+            fileTab.loading = false;
+            finishLoading(fileTab);
+          })
+          .catch((error) => {
+            if (!tabs.has(fileTab.id)) return;
+            fileTab.loading = false;
+            fileTab.version = '';
+            fileTab.error = WorkbenchModel.errorText(error);
+            renderFile(fileTab);
+          });
+      }
+    };
+    renderFile(fileTab);
+    return;
+  }
+  finishLoading(fileTab);
+}
+
+function finishLoading(fileTab: FileTab) {
   renderFile(fileTab);
   offerDraft(fileTab);
-  if (fileTab.viewer !== 'text') refreshPreview(fileTab);
+  if (fileTab.viewer !== 'text') void refreshPreview(fileTab);
 }
 
 function receiveSavedFile(message: FileResponse): boolean {

@@ -41,6 +41,10 @@ export function deleteDrafts(vault: string, target?: { path: string; revision: s
   return requestJson<FileApiResults['draft-delete']>(url, { method: 'DELETE', headers });
 }
 
+export function backupDownloadUrl(path: string, id: string) {
+  return root + 'backup-download?' + new URLSearchParams({ path, id });
+}
+
 export function downloadUrl(path: string) {
   return root + 'download?' + new URLSearchParams({ path });
 }

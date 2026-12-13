@@ -18,6 +18,11 @@ function main() {
   logger.configure(config.nodeName);
   const auth = createAuth(config);
   const fileService = new FileService(config);
+  const reconcileBackups = () =>
+    fileService.reconcileBackups().catch((error) => logger.error('backups.reconciliation_failed', error));
+  reconcileBackups();
+  const backupMaintenance = setInterval(reconcileBackups, 10 * 60 * 1000);
+  backupMaintenance.unref();
   const drafts = new DraftStore(config);
   drafts.prune().catch((error) => logger.error('drafts.cleanup_failed', error));
   const terminalManager = new TerminalManager(config, logger);
@@ -75,6 +80,7 @@ function main() {
     shuttingDown = true;
     logger.log('server.stopping', { signal });
     clearInterval(heartbeat);
+    clearInterval(backupMaintenance);
     terminalManager.shutdown();
     sockets.close();
     server.close(() => process.exit(0));

@@ -7,6 +7,7 @@ const {
   postFile,
   previewBytes,
   downloadUrl,
+  backupDownloadUrl,
   listDrafts,
   putDraft,
   deleteDrafts
@@ -45,6 +46,9 @@ test('file queries, downloads and previews preserve literal paths and paging cur
   assert.equal(requests[1].url.searchParams.get('id'), 'a&b');
   assert.equal(requests[0].signal, signal);
   assert.equal(requests[2].signal, signal);
+  const backup = new URL(backupDownloadUrl(path, 'a&b'), 'http://localhost');
+  assert.equal(backup.pathname, '/api/filesystem/backup-download');
+  assert.deepEqual(Object.fromEntries(backup.searchParams), { path, id: 'a&b' });
   assert.equal(new URL(downloadUrl(path), 'http://localhost').searchParams.get('path'), path);
 });
 

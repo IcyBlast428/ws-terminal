@@ -1,5 +1,5 @@
 import { byId, metaEl, statusDot, utilityActions, utilityBody, utilityDialog } from './dom.js';
-import { WorkbenchIcons } from './editor.js';
+import { WorkbenchIcons } from './icons.js';
 import { desktop } from './state.js';
 import { type Choice } from './types.js';
 import { WorkbenchModel } from './workbench-model.js';

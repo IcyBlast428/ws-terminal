@@ -7,9 +7,9 @@ This deployment runs one root terminal agent per Linux node. It uses host PID/ne
 Build on a connected Linux machine matching the node CPU architecture:
 
 ```bash
-docker build -t ws-terminal:1.4.0 .
-docker tag ws-terminal:1.4.0 registry.internal.example/ws-terminal:1.4.0
-docker push registry.internal.example/ws-terminal:1.4.0
+docker build -t ws-terminal:1.5.0 .
+docker tag ws-terminal:1.5.0 registry.internal.example/ws-terminal:1.5.0
+docker push registry.internal.example/ws-terminal:1.5.0
 ```
 
 The build stage installs the locked dependencies, runs `npm run build` for both TypeScript targets and removes development dependencies. Build from a complete source checkout, including `frontend/`, `server/src/`, `shared/`, both TypeScript configurations and the build scripts. The final image runs `node server/build/index.js` with production dependencies and the bundled assets under `public/`. Image creation needs the base image, OS packages and npm dependencies. Startup requires no downloads.
@@ -19,11 +19,11 @@ For upgrades from 1.3.x, refresh open workbench pages after rollout. Custom clie
 To transfer an image without a registry:
 
 ```bash
-docker save ws-terminal:1.4.0 -o ws-terminal-1.4.0-linux-amd64-image.tar
-sha256sum ws-terminal-1.4.0-linux-amd64-image.tar > ws-terminal-1.4.0-linux-amd64-image.tar.sha256
+docker save ws-terminal:1.5.0 -o ws-terminal-1.5.0-linux-amd64-image.tar
+sha256sum ws-terminal-1.5.0-linux-amd64-image.tar > ws-terminal-1.5.0-linux-amd64-image.tar.sha256
 ```
 
-Import into the Kubernetes runtime on every target node. For containerd, a typical command is `ctr -n k8s.io images import ws-terminal-1.4.0-linux-amd64-image.tar`; use the actual containerd socket/namespace for your distribution. A Docker import alone does not populate a separate Kubernetes containerd image store. Set the manifest image to the imported exact name and `imagePullPolicy: Never` for a strictly preloaded deployment.
+Import into the Kubernetes runtime on every target node. For containerd, a typical command is `ctr -n k8s.io images import ws-terminal-1.5.0-linux-amd64-image.tar`; use the actual containerd socket/namespace for your distribution. A Docker import alone does not populate a separate Kubernetes containerd image store. Set the manifest image to the imported exact name and `imagePullPolicy: Never` for a strictly preloaded deployment.
 
 ## Deploy
 

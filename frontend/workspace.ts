@@ -1,5 +1,5 @@
 import { layoutRoot } from './dom.js';
-import { WorkbenchIcons } from './editor.js';
+import { WorkbenchIcons } from './icons.js';
 import { authState, desktop, groups } from './state.js';
 import { activeTabInGroup, focusedGroup, groupTabs } from './tabs.js';
 import { scheduleFitAllVisibleTerminals } from './terminal-display.js';

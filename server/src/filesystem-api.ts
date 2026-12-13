@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { FileApiResults, FileQueries, FileBodies } from '../../shared/filesystem';
 import { getClientAddress } from './auth';
+import { invalidateDirectoryEntries } from './directory-reader';
 import {
   createEntry,
   deleteEntry,
@@ -33,6 +34,7 @@ type FileRoutes = {
   'HEAD /api/filesystem/preview': void;
   'GET /api/filesystem/preview': void;
   'GET /api/filesystem/download': void;
+  'GET /api/filesystem/backup-download': void;
   'POST /api/filesystem/upload': UploadReceipt;
 };
 
@@ -82,6 +84,10 @@ const routes = {
   'GET /api/filesystem/backup'({ fileService, path, params }): Promise<FileApiResults['backup']> {
     return fileService.backupContent(path, params.get('id'));
   },
+  async 'GET /api/filesystem/backup-download'({ fileService, path, params, res, source }): Promise<void> {
+    const result = await fileService.downloadBackup(path, params.get('id'), res);
+    log('filesystem.backup_download', { ...result, remoteAddress: source.remoteAddress });
+  },
   async 'POST /api/filesystem/restore'({ fileService, req, source }): Promise<FileApiResults['restore']> {
     const body = await readJson(req);
     const result = await fileService.restore(body.path, body.id, body.expectedVersion);
@@ -105,6 +111,7 @@ const routes = {
       params.get('overwrite') === '1',
       params.get('expectedFingerprint')
     );
+    invalidateDirectoryEntries(result.path);
     log('filesystem.uploaded', { ...result, ...source });
     return result;
   },
@@ -130,11 +137,17 @@ const routes = {
   }): Promise<FileApiResults['save-as']> {
     const body = await readJson(req, config.maxClientMessageBytes);
     const result = await fileService.saveAs(body.path, body.content);
+    invalidateDirectoryEntries(result.path);
     log('filesystem.saved_as', { path: result.path, size: result.size, ...source });
     return result;
   },
   async 'POST /api/filesystem/batch'({ fileService, req, source }): Promise<FileApiResults['batch']> {
     const result = await fileService.operations.batch(await readJson(req, 65536));
+    for (const item of result.results) {
+      if (!item.ok) continue;
+      if (item.newPath) invalidateDirectoryEntries(item.newPath);
+      if (result.operation === 'move') invalidateDirectoryEntries(item.path);
+    }
     log('filesystem.batch', { operation: result.operation, results: result.results, ...source });
     return result;
   },

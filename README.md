@@ -4,7 +4,15 @@
 
 运行时不访问 CDN 或互联网。前端使用项目内的 `xterm.js`、CodeMirror 和 Lucide 图标，后端使用 Node.js、`ws` 和 `node-pty`。
 
-## 1.4.0 构建与升级
+## 1.5.0 性能与架构
+
+- 大目录分页由一个工作线程扫描、排序和计算版本，按目录、隐藏项开关与筛选条件复用快照。缓存最多保留 64 个快照、15 万条记录，估算总容量上限 32 MiB，10 秒后过期。文件大小在请求当前页时读取。应用内修改主动使缓存失效，外部变更通过目录元数据检测。续页版本冲突时文件树会重新加载首页。
+- 只用终端时无需加载 CodeMirror、语法包或预览器。打开图片或 PDF 时直接加载对应的预览模块。带内容哈希的 JS 分块可以长期缓存，页面、入口脚本、登录和文件接口仍禁用缓存。
+- 恢复工作区时先还原布局和最多 30 个文件标签，优先加载可见分栏。恢复队列最多同时读取两个文件，切换标签会提高它的优先级，关闭未读标签会取消排队。手动打开和保存直接发起请求。只有恢复时的文本读取遇到 429 才有限次重试。
+- 服务启动时扫描备份，在内存中维护逐路径份数与全局容量，每 10 分钟重新核对。首次需要备份的写入会等待初始化完成。请为每个服务实例使用独立的备份目录，保留既有的 `*.json` 和 `*.data` 即可升级。备份失败时停止覆盖。
+- 右键单个文件选择“历史备份”可下载原始内容。文本标签里的“历史版本”仍可对比和恢复可编辑的 UTF-8 快照。二进制或超过编辑上限的快照仅提供下载，受 `WS_TERMINAL_MAX_TRANSFER_BYTES` 限制。
+
+## 1.5.0 构建与升级
 
 从源码运行时，先在项目根目录安装依赖并构建。已有离线包的用户可直接执行[离线运行检查](#制作离线包)。
 
@@ -17,7 +25,7 @@ npm test
 配置访问令牌和工作目录后执行 `npm start`，详见[直接监听 8002](#直接监听-8002)。每次修改 TypeScript 源码后重新构建。升级前请保存文件并结束重要任务，服务重启将结束现有终端。升级后刷新浏览器页面。
 
 - 前端模块位于 `frontend/`，后端模块位于 `server/src/`，文件和终端协议类型位于 `shared/`。`tsconfig.frontend.json` 和 `tsconfig.server.json` 分别配置两端的类型检查。
-- `npm run build` 生成 `server/build/index.js` 及后端模块、工作区脚本 `public/assets/app.bundle.js`、登录脚本 `public/assets/auth.bundle.js` 和测试模块 `test/build/`。编译目录和前端应用脚本由构建生成，不提交到 Git。离线包包含这些产物，目标机无需安装 TypeScript。
+- `npm run build` 生成 `server/build/index.js` 及后端模块、工作区脚本 `public/assets/app.bundle.js`、登录脚本 `public/assets/auth.bundle.js`、分块目录 `public/assets/chunks/` 和资源清单 `server/build/assets.json` 和测试模块 `test/build/`。编译目录和前端应用脚本由构建生成，不提交到 Git。离线包包含这些产物，目标机无需安装 TypeScript。
 - `npm run check` 检查严格类型和运行时循环依赖。开发环境执行 `npm test` 会先重新构建，离线环境直接检查并使用包内的产物。
 - 升级 systemd 服务时请更新 [ws-terminal.service](deploy/ws-terminal.service)，执行 `sudo systemctl daemon-reload` 和 `sudo systemctl restart ws-terminal`。自定义启动器建议改用 `server/build/index.js`。Linux 下的旧入口 `server/src/index.js` 保留为指向编译结果的符号链接，完成构建后即可使用。保留原有配置、备份目录和草稿密钥。
 - 文件操作统一通过 HTTP。终端 WebSocket `/ws/terminal` 只接收 `input`、`resize`、`ack` 和 `close` 指令。使用旧版 `fs:*` 消息的自定义客户端需要切换到下表中的 HTTP 接口，继续携带登录会话。文件和目录路径均为绝对路径。
@@ -28,6 +36,7 @@ npm test
 | 读取文本 | `POST /api/filesystem/read` | JSON 字段 `path`，返回内容和 `version` |
 | 保存文本 | `POST /api/filesystem/write` | JSON 字段 `path`、`content`、`expectedVersion`，版本冲突返回 409 |
 | 新建、重命名、删除 | `POST /api/filesystem/mutate` | JSON 字段 `operation` 和 `path`，新建与重命名时附带 `name` |
+| 下载历史备份 | `GET /api/filesystem/backup-download` | 查询参数 `path` 和 `id`，返回附件流，需登录 |
 
 ### 模块边界
 
@@ -118,7 +127,7 @@ npm test
 多阶段 `Dockerfile` 在构建阶段执行 `npm ci`、`npm run build` 和 `npm prune --omit=dev`，可以直接使用源码目录构建。运行镜像内含 Node.js、生产依赖、编译后的后端和静态资源。集群部署见 [DaemonSet 部署说明](deploy/kubernetes/README.md)。
 
 ```bash
-docker build -t ws-terminal:1.4.0 .
+docker build -t ws-terminal:1.5.0 .
 ```
 
 宿主机模式需要特权容器和宿主机 PID/网络命名空间：Terminal 进入宿主机环境，文件树访问同一宿主机文件系统。普通容器模式只操作容器自身，不能将容器内的 root 误认为宿主机 root。节点端口 8002 必须空闲，镜像 CPU 架构必须匹配；请按部署说明替换镜像地址、配置 Secret，并在目标集群验收。
@@ -184,15 +193,15 @@ bash scripts/prepare-offline-bundle.sh
 包名包含 CPU 架构、libc 和 Node ABI，例如：
 
 ```text
-ws-terminal-1.4.0-linux-x86_64-glibc-nodeabi137-offline.tgz
+ws-terminal-1.5.0-linux-x86_64-glibc-nodeabi137-offline.tgz
 ```
 
 同时会生成 SHA-256 文件。把两个文件传入内网服务器后执行：
 
 ```bash
-sha256sum -c ws-terminal-1.4.0-linux-x86_64-glibc-nodeabi137-offline.tgz.sha256
+sha256sum -c ws-terminal-1.5.0-linux-x86_64-glibc-nodeabi137-offline.tgz.sha256
 sudo mkdir -p /opt/ws-terminal
-sudo tar -xzf ws-terminal-1.4.0-linux-x86_64-glibc-nodeabi137-offline.tgz -C /opt/ws-terminal
+sudo tar -xzf ws-terminal-1.5.0-linux-x86_64-glibc-nodeabi137-offline.tgz -C /opt/ws-terminal
 cd /opt/ws-terminal
 bash scripts/check-offline-runtime.sh
 ```
@@ -360,7 +369,7 @@ curl http://服务器IP:8002/api/health
 预期结果：
 
 ```json
-{"ok":true,"name":"ws-terminal","version":"1.4.0"}
+{"ok":true,"name":"ws-terminal","version":"1.5.0"}
 ```
 
 验证登录、WebSocket 和 PTY 命令链路：
@@ -386,6 +395,13 @@ sudo bash /opt/ws-terminal/scripts/smoke-installed.sh
 新增的 `npm run smoke:takeover` 使用两个真实页面检查接管前后的 PID、终端输入与过期请求。`npm run smoke:documents` 覆盖旧草稿恢复、多页面草稿冲突、保存中重读和重命名、异常回执及混合换行 CSV。这两组沿用下方的浏览器测试环境。
 
 验收脚本默认检查 root 身份。测试当前普通用户启动的 WSL 实例时，可先执行 `export WS_TERMINAL_TEST_UID="$(id -u)" WS_TERMINAL_TEST_USER="$(id -un)"`。宿主机模式的 Linux 验收始终要求 UID 0。请在单独的测试实例运行验收，脚本会创建临时文件与终端。
+
+使用与下文相同的测试环境执行 `npm run smoke:performance`，可验证初始 JS 体积、资源缓存、图片预览及模拟慢存储下 30 个标签的恢复、取消、限流重试和保存。大规模本地基准默认跳过。构建完成后，依次执行以下命令。请为临时目录预留超过 10 万个文件的空间。耗时仅供同机对比。
+
+```bash
+WS_TERMINAL_BENCH_DIRECTORY=1 node test/directory-performance.test.js
+WS_TERMINAL_BENCH_BACKUPS=1 node test/backup-performance.test.js
+```
 
 Linux 开发测试：`npm ci` 后运行 `npm run build`、`npm run check`、`npm test`。浏览器验收还需在测试机单独安装 Playwright/浏览器，设置 `WS_TERMINAL_TEST_URL` 和 `WS_TERMINAL_TEST_TOKEN` 后执行 `npm run smoke:browser`、`npm run smoke:workflows`、`npm run smoke:workspace`、`npm run smoke:previews`。预览验收覆盖独立登录、设置持久化、键位与缩进、Markdown 隔离、JSON/CSV 安全、图片及 PDF 实际像素和翻页，并检查没有外网请求。可通过 `WS_TERMINAL_PLAYWRIGHT_PATH` 指定现有 `playwright-core` 模块，通过 `WS_TERMINAL_BROWSER_PATH` 指定浏览器，截图默认写入忽略提交的 `test-results/`。这些是测试依赖，不是离线运行依赖。
 

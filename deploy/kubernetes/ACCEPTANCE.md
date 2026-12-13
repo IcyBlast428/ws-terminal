@@ -1,3 +1,35 @@
+# 1.5.0 local acceptance
+
+Tested on WSL Ubuntu 26.04 x86_64 with Node.js 22.22.1. The test services ran as an unprivileged user on separate loopback ports with disposable data.
+
+- A clean install from the lockfile passed strict TypeScript checks and import cycle checks across 47 browser and 26 server modules, including the directory worker.
+- All 99 Node tests passed with both opt-in benchmarks enabled in the clean build and the extracted production-only package. The archive passed SHA-256 and offline compatibility checks.
+- Linux PTY and HTTP acceptance plus eight browser suites passed on both builds. The clean build used Chromium 158 and the offline package used Chromium 140. Coverage included terminal takeover, drafts, file conflicts, binary backup download with byte comparison, editor settings, keyboard input, previews and mobile layouts.
+- The browser reported 420,387 initial JavaScript bytes for an empty workbench, down from the 1,368,240-byte entry script in 1.4.0. These are uncompressed sizes. Viewing an image loaded no editor runtime.
+- With 30 text tabs in two panes and simulated slow reads, the two visible tabs loaded first, at most two reads ran concurrently, a closed tab was skipped, and selecting a waiting tab advanced it in the queue. A 429 was retried once and a foreground save succeeded while other tabs were waiting.
+- Docker Desktop's Linux engine was unavailable. Container, privileged host mode and Kubernetes cluster behavior remain unverified for this release.
+
+## Local measurements
+
+The directory test created 100,000 files on tmpfs and listed the first 11 pages of 500 entries each. A separate thread sent a key every 5 ms via the Node event loop to a raw PTY running `cat`. Echo latency excludes networking and rendering. The table gives medians across three independent runs per build. The faster build completed the same pages with fewer key samples.
+
+| Measurement | 1.4.0 | 1.5.0 |
+| --- | ---: | ---: |
+| First page (ms) | 210.20 | 163.00 |
+| Subsequent page median (ms) | 152.58 | 3.14 |
+| Maximum event loop delay (ms) | 143.92 | 3.80 |
+| PTY echo p95 (ms) | 101.53 | 1.75 |
+| Peak process RSS (MiB) | 309.5 | 139.7 |
+
+In a separate tmpfs run with 5,000 unrelated 1 KiB backups, the median of 20 saves after 10 warm-ups fell from 378.50 ms to 1.82 ms. Initial inventory took 515.96 ms in 1.5.0. Writes that need a backup wait for that first inventory. Timings depend on storage, CPU and concurrent activity.
+
+To reproduce, use the 1.5.0 benchmark files in each built checkout. Run the following commands separately on the same machine and filesystem.
+
+```sh
+WS_TERMINAL_BENCH_DIRECTORY=1 node test/directory-performance.test.js
+WS_TERMINAL_BENCH_BACKUPS=1 node test/backup-performance.test.js
+```
+
 # 1.4.0 local acceptance
 
 Validated on WSL Ubuntu 26.04 x86_64 with Node.js 22.22.1 and an unprivileged user.

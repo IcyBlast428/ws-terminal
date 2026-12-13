@@ -19,3 +19,4 @@ test/build
 public/assets/*.bundle.js
 public/assets/pdf
 public/assets/THIRD-PARTY-NOTICES.txt
+public/assets/chunks/

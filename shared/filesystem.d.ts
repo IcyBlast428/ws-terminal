@@ -31,6 +31,7 @@ export type FileMutation =
 
 export interface Backup {
   id: string;
+  text?: boolean;
   path: string;
   size: number;
   createdAt: string;

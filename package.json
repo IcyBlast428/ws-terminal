@@ -1,6 +1,6 @@
 {
   "name": "ws-terminal",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "private": true,
   "description": "Offline LAN web terminal service for Linux servers.",
   "main": "server/build/index.js",
@@ -13,6 +13,7 @@
     "smoke:linux": "node scripts/smoke-linux.js",
     "smoke:browser": "node scripts/smoke-browser.cjs",
     "smoke:workflows": "node scripts/smoke-workflows.cjs",
+    "smoke:performance": "node scripts/smoke-performance.cjs",
     "smoke:workspace": "node scripts/smoke-workspace.cjs",
     "smoke:previews": "node scripts/smoke-previews.cjs",
     "smoke:takeover": "node scripts/smoke-takeover.cjs",

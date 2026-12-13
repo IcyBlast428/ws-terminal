@@ -1,6 +1,7 @@
+import { statusOf } from './http.js';
 import type { FileQueries, DirectoryEntry } from '../shared/filesystem.js';
 import { byId, cwdPathEl, directoryTreeEl, pathInput, treeContextMenu, treeFilter } from './dom.js';
-import { WorkbenchIcons } from './editor.js';
+import { WorkbenchIcons } from './icons.js';
 import { queryFile } from './filesystem-api.js';
 import { selectEntry, updateSelectionControls } from './selection.js';
 import { basename, dirname, normalizePath } from './paths.js';
@@ -89,6 +90,11 @@ export function loadDirectory(value: string, force = false, append = false) {
       receiveDirectoryListing({ ...payload, requestId });
     })
     .catch((error) => {
+      if (append && statusOf(error) === 409 && pendingDirectoryRequests.has(requestId)) {
+        // A page from a different revision cannot be merged with the existing rows.
+        loadDirectory(directoryPath, true);
+        return;
+      }
       receiveDirectoryError({ requestId, error: WorkbenchModel.errorText(error) });
     });
 }
@@ -356,6 +362,7 @@ function showTreeContextMenu(entry: DirectoryEntry, x: number, y: number) {
       (action.startsWith('create-') && entry.type !== 'directory') ||
       ((action === 'rename' || action === 'delete') && entry.path === '/') ||
       (action === 'download' && entry.type === 'directory') ||
+      (action === 'history' && entry.type !== 'file') ||
       ((action === 'bookmark' || action === 'size') && entry.type !== 'directory');
     if (action === 'open-as') button.hidden = entry.type === 'directory';
     if (['copy', 'cut', 'duplicate'].includes(action) && entry.path === '/') button.hidden = true;

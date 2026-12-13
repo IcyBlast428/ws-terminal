@@ -69,7 +69,7 @@ async function run() {
     await page.getByRole('button', { name: '重新读取文件', exact: true }).click();
     await page.waitForFunction(() => document.querySelector('.cm-content')?.textContent.includes('alpha=4'));
 
-    const uploadName = 'uploaded.txt'; await page.locator('#uploadInput').setInputFiles({ name: uploadName, mimeType: 'text/plain', buffer: Buffer.from('browser upload\n') });
+    const uploadName = 'uploaded.txt'; await page.locator('#uploadInput').setInputFiles({ name: uploadName, mimeType: 'text/plain', buffer: Buffer.from([0, 255, 10, 254]) });
     await page.waitForFunction(() => document.querySelector('#transferStatus').textContent.includes('上传完成'));
     const largeUpload = Buffer.alloc(100000, 65);
     await page.locator('#uploadInput').setInputFiles({ name: uploadName, mimeType: 'text/plain', buffer: largeUpload });
@@ -78,6 +78,14 @@ async function run() {
     await page.waitForFunction(() => !document.querySelector('#transferStatus button') && document.querySelector('#transferStatus').textContent.includes('上传完成'));
     assert.equal((await json(`/api/filesystem/stat?path=${encodeURIComponent(fixture + '/' + uploadName)}`)).size, largeUpload.length);
     assert.equal((await json(`/api/filesystem/history?path=${encodeURIComponent(fixture + '/' + uploadName)}`)).items.length, 1);
+    await page.getByRole('treeitem', { name: uploadName, exact: true }).click({button:'right'});
+    await page.getByRole('menuitem',{name:'历史备份',exact:true}).click();
+    await page.getByText('仅可下载',{exact:false}).waitFor();
+    assert.equal(await page.getByRole('button',{name:'恢复',exact:true}).count(),0);
+    const snapshot = page.waitForEvent('download');
+    await page.getByRole('button',{name:'下载备份',exact:true}).click();
+    assert.deepEqual(await fs.readFile(await (await snapshot).path()),Buffer.from([0,255,10,254]));
+    await page.getByRole('button',{name:'关闭窗口',exact:true}).click();
     await context.request.post(`${baseURL}/api/filesystem/upload?path=${encodeURIComponent(fixture + '/.hidden')}`, { data: Buffer.from('hidden'), headers: { 'Content-Type': 'application/octet-stream' } });
     await page.getByRole('button', { name: '刷新目录', exact: true }).click();
     assert.equal(await page.getByRole('treeitem', { name: '.hidden', exact: true }).count(), 0);

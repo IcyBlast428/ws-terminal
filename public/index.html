@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>WS Terminal</title>
     <link rel="stylesheet" href="/vendor/xterm.css" />
-    <link rel="stylesheet" href="/assets/app.css?v=1.4.0" />
-    <link rel="stylesheet" href="/assets/workbench-extra.css?v=1.4.0" />
+    <link rel="stylesheet" href="/assets/app.css?v=1.5.0" />
+    <link rel="stylesheet" href="/assets/workbench-extra.css?v=1.5.0" />
   </head>
   <body>
     <main class="shell-page">
@@ -100,6 +100,7 @@
       <button type="button" data-action="copy-path" role="menuitem">复制路径</button>
       <button type="button" data-action="terminal" role="menuitem">在此目录新建终端</button>
       <button type="button" data-action="download" role="menuitem">下载</button>
+      <button type="button" data-action="history" role="menuitem">历史备份</button>
       <button type="button" data-action="bookmark" role="menuitem">收藏目录</button>
       <button type="button" data-action="properties" role="menuitem">属性</button>
       <button type="button" data-action="size" role="menuitem">计算目录大小</button>
@@ -140,6 +141,6 @@
         </div>
       </form>
     </dialog>
-    <script src="/assets/app.bundle.js?v=1.4.0"></script>
+    <script type="module" src="/assets/app.bundle.js?v=1.5.0"></script>
   </body>
 </html>

@@ -2,7 +2,7 @@
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
-for asset in server/build/index.js public/index.html public/login.html \
+for asset in server/build/index.js server/build/directory-worker.js server/build/assets.json public/index.html public/login.html \
     public/assets/{app,auth}.bundle.js node_modules/@xterm/xterm/css/xterm.css \
     public/assets/pdf/{pdf,pdf.worker}.mjs public/assets/THIRD-PARTY-NOTICES.txt; do
   if [[ ! -s "$asset" ]]; then
@@ -10,8 +10,15 @@ for asset in server/build/index.js public/index.html public/login.html \
     exit 1
   fi
 done
+node -e "
+  const fs = require('node:fs');
+  const assets = require('./server/build/assets.json');
+  for (const file of assets) {
+    if (!fs.statSync(file).size) throw new Error('Missing application asset ' + file);
+  }
+"
 if [[ "${1:-}" == "--tests" ]]; then
-  for module in preferences workbench-model filesystem-api http paths; do
+  for module in preferences workbench-model filesystem-api http paths restore-queue editor; do
     if [[ ! -s "test/build/$module.js" ]]; then
       echo "Missing test/build/$module.js. Rebuild the package with npm run build." >&2
       exit 1

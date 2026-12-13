@@ -10,6 +10,7 @@ export interface SessionConfig {
   authRequired: boolean;
   maxSessions: number;
   maxFileBytes: number;
+  maxFilesystemRequests?: number;
   maxTransferBytes: number;
   reconnectGraceSeconds?: number;
   maxInputBytes?: number;
@@ -107,6 +108,8 @@ export interface FileTab extends TabChrome {
   size: number;
   modifiedAt: string;
   version: string;
+  // One-shot activation for a queued read or a prefetched document with no mounted editor.
+  deferred?: { reveal(): void; cancel?(): void };
   loading: boolean;
   saving: boolean;
   dirty: boolean;
@@ -153,7 +156,7 @@ export type DirectoryResponse = DirectoryPage & { requestId: string; path: strin
 export type FileResponse = TextFile & { requestId: string };
 export type RequestError = { requestId: string; error: string; status?: number };
 export type FileRequest = { timeout: number; path: string } & (
-  | { kind: 'read'; tabId: string }
+  | { kind: 'read'; tabId: string; controller: AbortController }
   | { kind: 'write'; tabId: string; content: string; text: string }
   | { kind: 'mutation'; operation: Mutation; name: string }
 );
